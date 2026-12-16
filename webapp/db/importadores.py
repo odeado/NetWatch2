@@ -12,7 +12,7 @@ from .equipos import get_equipo, get_equipo_by_ip, update_ficha
 from .usuarios import find_or_create_usuario_por_nombre
 
 
-def importar_inventario_masivo(filas):
+def importar_inventario_masivo(filas, sobrescribir=False, simular=False):
     """Importacion masiva de un inventario externo (ej. un Excel con datos
     ya escritos a mano de otro sistema). Por cada fila con una IP:
       - si la IP ya existe en el inventario (la detecto el scanner), solo
@@ -21,9 +21,13 @@ def importar_inventario_masivo(filas):
       - si la IP no existe, crea un equipo nuevo con origen='importado'.
     Tambien crea/completa el responsable en el Directorio de Responsables
     (con su cargo) cuando la fila trae ese dato.
-    Cada fila puede traer: ip, hostname, mac, os, office, antivirus,
+    Cada fila puede traer: ip, hostname, mac, os, os_version, office, antivirus,
     responsable, cargo, ciudad, sucursal, departamento, marca, modelo,
     numero_serie, en_linea (True/False/None), has_rdp (True/False).
+    Con sobrescribir=True (flujo exportar -> editar en Excel -> importar), un
+    valor no vacio del archivo REEMPLAZA al actual si es distinto; una celda
+    vacia nunca borra un dato. Ademas actualiza notas, critico y gestionado.
+    Con simular=True no escribe nada: solo cuenta lo que haria.
     Devuelve un resumen {creados, actualizados, sin_cambios, omitidos, total}.
     """
     now = datetime.now().isoformat()
@@ -31,8 +35,12 @@ def importar_inventario_masivo(filas):
 
     campos_ficha = [
         "hostname", "mac", "marca", "modelo", "numero_serie",
-        "ciudad", "sucursal", "departamento", "os", "office", "antivirus",
+        "ciudad", "sucursal", "departamento", "os", "os_version", "office", "antivirus",
+        "cpu", "ram", "almacenamiento", "gpu", "placa_madre",
+        "fecha_adquisicion", "garantia_hasta", "categoria",
     ]
+    if sobrescribir:
+        campos_ficha += ["notas", "estado_ciclo_vida"]
 
     for fila in filas:
         ip = (fila.get("ip") or "").strip()
@@ -41,7 +49,7 @@ def importar_inventario_masivo(filas):
             continue
 
         responsable_id = responsable_nombre = correo_responsable = None
-        if fila.get("responsable"):
+        if fila.get("responsable") and not simular:
             usuario = find_or_create_usuario_por_nombre(
                 fila["responsable"], cargo=fila.get("cargo"), sucursal=fila.get("sucursal")
             )
@@ -57,17 +65,33 @@ def importar_inventario_masivo(filas):
             updates = {}
             for campo in campos_ficha:
                 valor = (fila.get(campo) or "").strip() if isinstance(fila.get(campo), str) else fila.get(campo)
-                if valor and not equipo_actual.get(campo):
+                if not valor:
+                    continue
+                actual = equipo_actual.get(campo)
+                if not actual or (sobrescribir and str(actual).strip() != str(valor)):
                     updates[campo] = valor
-            if responsable_id and not equipo_actual.get("responsable_id"):
+            if sobrescribir:
+                for campo in ("critico", "gestionado"):
+                    if fila.get(campo) is not None and bool(equipo_actual.get(campo)) != fila[campo]:
+                        updates[campo] = 1 if fila[campo] else 0
+            if simular:
+                nombre = (fila.get("responsable") or "").strip()
+                if nombre and (not equipo_actual.get("responsable_id")
+                               or (sobrescribir and _clave_nombre(nombre) != _clave_nombre(equipo_actual.get("responsable") or ""))):
+                    updates["responsable"] = nombre
+            elif responsable_id and (not equipo_actual.get("responsable_id")
+                                     or (sobrescribir and responsable_id != equipo_actual.get("responsable_id"))):
                 updates["responsable_id"] = responsable_id
                 updates["responsable"] = responsable_nombre
                 updates["correo_responsable"] = correo_responsable
             if updates:
-                update_ficha(existing_id, updates)
+                if not simular:
+                    update_ficha(existing_id, updates)
                 actualizados += 1
             else:
                 sin_cambios += 1
+        elif simular:
+            creados += 1
         else:
             partes_ip = ip.split(".")
             subred = ".".join(partes_ip[:3]) + ".0/24" if len(partes_ip) == 4 else None
@@ -80,8 +104,8 @@ def importar_inventario_masivo(filas):
                         ip, hostname, mac, subred, open_ports, estado_deteccion, en_linea, desde,
                         primera_deteccion, ultima_deteccion, ultimo_scan_file, origen,
                         marca, modelo, numero_serie, responsable_id, responsable, correo_responsable,
-                        sucursal, ciudad, departamento, os, office, antivirus, estado_ciclo_vida
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        sucursal, ciudad, departamento, os, os_version, office, antivirus, estado_ciclo_vida
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         ip, fila.get("hostname"), fila.get("mac"), subred, open_ports,
@@ -89,7 +113,7 @@ def importar_inventario_masivo(filas):
                         fila.get("marca"), fila.get("modelo"), fila.get("numero_serie"),
                         responsable_id, responsable_nombre, correo_responsable,
                         fila.get("sucursal"), fila.get("ciudad"), fila.get("departamento"),
-                        fila.get("os"), fila.get("office"), fila.get("antivirus"), "activo",
+                        fila.get("os"), fila.get("os_version"), fila.get("office"), fila.get("antivirus"), "activo",
                     ),
                 )
                 conn.commit()
@@ -199,7 +223,7 @@ def _importar_gestion_equipos(filas):
     creados = actualizados = sin_cambios = omitidos = 0
     campos_ficha = [
         "marca", "modelo", "numero_serie", "ciudad", "sucursal",
-        "cpu", "ram", "almacenamiento", "gpu", "os", "office", "antivirus",
+        "cpu", "ram", "almacenamiento", "gpu", "os", "os_version", "office", "antivirus",
     ]
 
     with conexion() as conn:
@@ -287,9 +311,9 @@ def _importar_gestion_equipos(filas):
                         ip, hostname, subred, estado_deteccion, en_linea, desde,
                         primera_deteccion, ultima_deteccion, ultimo_scan_file, origen,
                         marca, modelo, numero_serie, responsable_id, responsable, correo_responsable,
-                        sucursal, ciudad, cpu, ram, almacenamiento, gpu, os, office, antivirus,
+                        sucursal, ciudad, cpu, ram, almacenamiento, gpu, os, os_version, office, antivirus,
                         notas, estado_ciclo_vida
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         identificador, hostname, subred, "confirmado", 1, now, now, now,
@@ -298,7 +322,7 @@ def _importar_gestion_equipos(filas):
                         responsable_id, responsable_nombre, correo_responsable,
                         fila.get("sucursal"), fila.get("ciudad"),
                         fila.get("cpu"), fila.get("ram"), fila.get("almacenamiento"), fila.get("gpu"),
-                        fila.get("os"), fila.get("office"), fila.get("antivirus"),
+                        fila.get("os"), fila.get("os_version"), fila.get("office"), fila.get("antivirus"),
                         notas_nuevas, estado_ciclo or "activo",
                     ),
                 )

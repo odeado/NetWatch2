@@ -13,6 +13,7 @@ afuera del blueprint (ej. crear_equipo_manual() redirige a
 "admin.admin_equipos" cuando falta la IP).
 """
 import io
+import re
 import uuid
 import zipfile
 import xml.etree.ElementTree as ET
@@ -24,9 +25,10 @@ from flask import Blueprint, jsonify, redirect, render_template, request, url_fo
 import apagado_remoto
 import db
 import firebase_sync
+import wake_on_lan
 from parsers import (
     _leer_xlsx, _parsear_empleados_html, _parsear_gestion_equipos,
-    _parsear_gestion_usuarios, _parsear_inventario_html,
+    _parsear_gestion_usuarios, _parsear_inventario_html, parsear_inventario_archivo,
 )
 from services import equipos as equipos_service
 
@@ -62,8 +64,137 @@ def admin_equipos_estado_vivo():
             "sin_datos": bool(e['sin_datos']),
             "origen": e["origen"],
             "agente_visto_en": info.get("visto_en") if info else None,
+            "agente_version": (info.get("agente_version") or "") if info else "",
         }
     return jsonify(resultado)
+
+
+# --- Encender PCs (Wake-on-LAN via un agente repetidor, ver wake_on_lan.py) --
+@bp.route("/admin/equipos/encender", methods=["POST"])
+def encender_equipos():
+    ids = [int(x) for x in request.form.getlist("equipo_ids") if str(x).isdigit()]
+    if not ids:
+        return jsonify({"ok": False, "error": "No se indico ningun equipo."}), 400
+    return jsonify(dict(wake_on_lan.encender(ids, forzar=request.form.get("forzar") == "1"), ok=True))
+
+
+@bp.route("/admin/equipos/encender/estado")
+def encender_equipos_estado():
+    """Resultado que dejo el repetidor (agentes_estado/{ip}/ultima_orden)."""
+    repetidor = request.args.get("repetidor", "")
+    orden = request.args.get("orden", "")
+    info = firebase_sync.leer_agentes_estado().get(repetidor) or {}
+    ultima = info.get("ultima_orden") or {}
+    if not orden or ultima.get("id") != orden:
+        return jsonify({"estado": "esperando"})
+    return jsonify({"estado": ultima.get("resultado") or "error", "detalle": ultima.get("detalle") or ""})
+
+
+# --- Cambiar el nombre de una PC desde el panel (agente >= 1.3.0) ----------
+_NOMBRE_PC_RE = re.compile(r"^[A-Za-z0-9-]{1,15}$")
+_IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+_AGENTE_MIN_RENOMBRAR = (1, 3, 0)
+
+
+def _version_tupla(v):
+    try:
+        return tuple(int(x) for x in str(v or "").split("."))
+    except ValueError:
+        return ()
+
+
+def _nombre_pc_valido(nombre):
+    return bool(_NOMBRE_PC_RE.match(nombre)) and not nombre.isdigit() \
+        and not nombre.startswith("-") and not nombre.endswith("-")
+
+
+@bp.route("/admin/equipos/<int:equipo_id>/renombrar", methods=["POST"])
+def renombrar_equipo(equipo_id):
+    """Encola la orden 'renombrar' para el agente de esa PC (va por Firebase,
+    igual que apagar/reiniciar). El resultado se consulta en
+    /admin/equipos/<id>/renombrar/estado."""
+    equipo = db.get_equipo(equipo_id)
+    if not equipo:
+        return jsonify({"ok": False, "error": "El equipo no existe."}), 404
+    ip = (equipo.get("ip") or "").strip()
+    if not _IPV4_RE.match(ip):
+        return jsonify({"ok": False, "error": "Este equipo no tiene una IP fija: las ordenes se envian por IP."}), 400
+    nombre = (request.form.get("nombre_nuevo") or "").strip()
+    if not _nombre_pc_valido(nombre):
+        return jsonify({"ok": False, "error": "Nombre no valido: 1 a 15 letras, numeros o guiones (no solo numeros, ni empezar/terminar con guion)."}), 400
+    if nombre.upper() == (equipo.get("hostname") or "").strip().upper():
+        return jsonify({"ok": False, "error": "La PC ya se llama asi en la ficha."}), 400
+    conn = db.get_connection()
+    try:
+        repetido = conn.execute(
+            "SELECT id FROM equipos WHERE UPPER(hostname) = ? AND id != ?", (nombre.upper(), equipo_id)).fetchone()
+    finally:
+        conn.close()
+    if repetido:
+        return jsonify({"ok": False, "error": "Ya existe otra ficha con ese hostname."}), 400
+    info = firebase_sync.leer_agentes_estado().get(ip)
+    if not info or not info.get("visto_en"):
+        return jsonify({"ok": False, "error": "Esta PC no tiene el agente instalado (nunca ha avisado)."}), 400
+    if _version_tupla(info.get("agente_version")) < _AGENTE_MIN_RENOMBRAR:
+        return jsonify({"ok": False, "error": "El agente de esta PC es anterior a la v1.3.0: copia el netwatch_agente.ps1 nuevo y reintenta."}), 400
+    reiniciar = request.form.get("reiniciar") in ("1", "true", "on")
+    aviso, _msg = apagado_remoto.leer_aviso_y_mensaje()
+    orden_id = uuid.uuid4().hex[:12]
+    mensaje = ("Sistemas cambio el nombre de este equipo y lo reiniciara para aplicarlo. "
+               "Guarda tu trabajo: los programas abiertos se cerraran.")
+    ok, detalle = firebase_sync.encolar_comando_equipo(
+        ip, "renombrar", aviso, mensaje, orden_id=orden_id, caduca_seg=apagado_remoto.ORDEN_CADUCA_SEG,
+        extra={"nombre_nuevo": nombre, "reiniciar": reiniciar})
+    if not ok:
+        return jsonify({"ok": False, "error": f"No se pudo encolar la orden: {detalle}"}), 502
+    return jsonify({"ok": True, "orden_id": orden_id, "nombre": nombre, "reiniciar": reiniciar})
+
+
+@bp.route("/admin/equipos/<int:equipo_id>/renombrar/estado")
+def renombrar_equipo_estado(equipo_id):
+    """Resultado real de la orden (lo que dejo el agente en
+    agentes_estado/{ip}/ultima_orden). Si salio bien, actualiza el hostname
+    de la ficha (una sola vez: es idempotente)."""
+    equipo = db.get_equipo(equipo_id)
+    orden_id = request.args.get("orden", "")
+    nombre = (request.args.get("nombre") or "").strip()
+    if not equipo or not orden_id or not _nombre_pc_valido(nombre):
+        return jsonify({"estado": "error", "detalle": "Consulta invalida."}), 400
+    info = firebase_sync.leer_agentes_estado().get(equipo.get("ip")) or {}
+    ultima = info.get("ultima_orden") or {}
+    if ultima.get("id") != orden_id:
+        return jsonify({"estado": "esperando", "detalle": "Esperando que el agente recoja la orden (revisa cada minuto)."})
+    resultado = ultima.get("resultado") or "error"
+    if resultado == "ok" and (equipo.get("hostname") or "").upper() != nombre.upper():
+        conn = db.get_connection()
+        try:
+            conn.execute("UPDATE equipos SET hostname = ? WHERE id = ?", (nombre, equipo_id))
+            conn.commit()
+        finally:
+            conn.close()
+    return jsonify({"estado": resultado, "detalle": ultima.get("detalle") or ""})
+
+
+@bp.route("/admin/equipos/cambios_inventario", methods=["POST"])
+def resolver_cambios_inventario():
+    """Aprobar o rechazar los cambios de inventario que detecto el agente de
+    cada PC (ver db/inventario_agentes.py). 'ids' son los marcados; 'todos=1'
+    aplica a todos los pendientes. Aprobar escribe el valor nuevo en la ficha."""
+    aprobar = request.form.get("accion") == "aprobar"
+    if request.form.get("todos") == "1":
+        ids = [c["id"] for c in db.listar_cambios_pendientes()]
+    else:
+        ids = [int(i) for i in request.form.getlist("cambio_ids") if i.isdigit()]
+    n = db.resolver_cambios(ids, aprobar) if ids else 0
+    return redirect(url_for("admin.admin_equipos", cambios_ok=n) + "#cambios-inventario")
+
+
+@bp.route("/admin/equipos/cambios_inventario/revisar", methods=["POST"])
+def revisar_cambios_inventario():
+    """Fuerza la lectura inmediata del inventario que reportan los agentes."""
+    from services import inventario_agentes
+    inventario_agentes.sincronizar(forzar=True)
+    return redirect(url_for("admin.admin_equipos") + "#cambios-inventario")
 
 
 @bp.route("/admin/equipos/eliminar_masivo", methods=["POST"])
@@ -117,14 +248,27 @@ def importar_inventario():
     if not archivo or not archivo.filename:
         return redirect(url_for("admin.admin_equipos", error="archivo_requerido"))
 
-    contenido = archivo.read().decode("utf-8", errors="replace")
-    filas = _parsear_inventario_html(contenido)
+    try:
+        filas = parsear_inventario_archivo(archivo.filename, archivo.read())
+    except ValueError as exc:
+        return redirect(url_for(
+            "admin.admin_equipos",
+            error="archivo_pagina_web" if str(exc) == "pagina_web" else "archivo_invalido"))
     if not filas:
         return redirect(url_for("admin.admin_equipos", error="archivo_sin_filas"))
 
-    resumen = db.importar_inventario_masivo(filas)
+    sobrescribir = request.form.get("sobrescribir") == "on"
+    simular = request.form.get("simular") == "on"
+    if sobrescribir and not simular:
+        # Respaldo de la base antes de pisar datos (por si hay que volver atras).
+        import shutil
+        destino = db.DB_PATH.with_name(f"netwatch_backup_antes_importar_{datetime.now():%Y%m%d_%H%M%S}.db")
+        shutil.copy2(db.DB_PATH, destino)
+
+    resumen = db.importar_inventario_masivo(filas, sobrescribir=sobrescribir, simular=simular)
     return redirect(url_for(
         "admin.admin_equipos", importado="1",
+        simulado="1" if simular else "", sobrescrito="1" if sobrescribir else "",
         creados=resumen["creados"], actualizados=resumen["actualizados"],
         sin_cambios=resumen["sin_cambios"], omitidos=resumen["omitidos"], total=resumen["total"],
     ))
@@ -170,6 +314,8 @@ def admin():
             "sin_cambios": int(request.args.get("sin_cambios", 0)),
             "omitidos": int(request.args.get("omitidos", 0)),
             "total": int(request.args.get("total", 0)),
+            "simulado": request.args.get("simulado") == "1",
+            "sobrescrito": request.args.get("sobrescrito") == "1",
         }
 
     resumen_importacion_gestion = None

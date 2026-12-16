@@ -57,6 +57,17 @@ _INVENTARIO_HEADER_MAP = {
     "responsable": "responsable", "cargo": "cargo", "city": "ciudad",
     "department": "departamento", "brand": "marca", "model": "modelo",
     "serial number": "numero_serie", "location": "sucursal",
+    # Encabezados en espanol: son los de la propia exportacion de NetWatch
+    # (Exportar Excel), para poder exportar -> editar -> volver a importar.
+    "ciudad": "ciudad", "departamento": "departamento", "marca": "marca",
+    "modelo": "modelo", "n. serie": "numero_serie", "n° serie": "numero_serie",
+    "sucursal": "sucursal", "estado red": "_status_raw", "notas": "notas",
+    "critico": "_critico_raw", "gestionado": "_gestionado_raw",
+    "cpu": "cpu", "ram": "ram", "almacenamiento": "almacenamiento", "gpu": "gpu",
+    "placa madre": "placa_madre", "fecha adquisicion": "fecha_adquisicion",
+    "garantia hasta": "garantia_hasta", "estado ciclo de vida": "estado_ciclo_vida",
+    "categoria": "categoria",
+    "version windows": "os_version", "version os": "os_version", "version": "os_version",
 }
 
 
@@ -65,21 +76,88 @@ def _parsear_inventario_html(contenido):
     que espera db.importar_inventario_masivo()."""
     parser = _TablaHtmlParser()
     parser.feed(contenido)
-    if not parser.filas:
-        return []
+    return _normalizar_inventario(parser.filas)
 
-    encabezados = [h.strip().lower() for h in parser.filas[0]]
+
+def parsear_inventario_archivo(nombre_archivo, datos):
+    """Lee el archivo subido en el formato que sea (.xlsx real, .csv, o la
+    tabla HTML con extension .xls que exporta NetWatch) y devuelve las filas
+    normalizadas. Lanza ValueError si el archivo no se puede leer."""
+    import csv
+    import io
+    if datos[:2] == b"PK":  # .xlsx real (es un zip)
+        try:
+            hojas = _leer_xlsx(io.BytesIO(datos))
+        except (zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+            raise ValueError("xlsx invalido") from exc
+        primera = next(iter(hojas.values()), [])
+        filas = [[("" if c is None else str(c)) for c in fila] for fila in primera]
+        return _normalizar_inventario(filas)
+    texto = datos.decode("utf-8-sig", errors="replace")
+    if (nombre_archivo or "").lower().endswith(".csv"):
+        muestra = texto[:2000]
+        delim = ";" if muestra.count(";") > muestra.count(",") else ","
+        filas = [list(f) for f in csv.reader(io.StringIO(texto), delimiter=delim)]
+        return _normalizar_inventario(filas)
+    filas = _parsear_inventario_html(texto)
+    if not filas and ("_archivos/" in texto or "shLink" in texto):
+        # Excel guarda como "Pagina web" (marco .xls + carpeta _archivos con los
+        # datos): el archivo suelto no trae ninguna fila.
+        raise ValueError("pagina_web")
+    return filas
+
+
+def _fecha_iso(valor):
+    """Excel guarda las fechas como numero de serie (ej. 45678): se convierte a
+    AAAA-MM-DD para no pisar una fecha valida con un numero suelto."""
+    v = (valor or "").strip() if isinstance(valor, str) else valor
+    if not v:
+        return None
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return v
+    if 20000 < n < 80000:
+        from datetime import date, timedelta
+        return (date(1899, 12, 30) + timedelta(days=int(n))).isoformat()
+    return v
+
+
+def _si_no(valor):
+    """'Si'/'No' (u otras variantes) -> True/False; vacio u otro -> None."""
+    v = _sin_acentos((valor or "").strip().lower())
+    if v in ("si", "yes", "true", "1", "x"):
+        return True
+    if v in ("no", "false", "0"):
+        return False
+    return None
+
+
+def _normalizar_inventario(filas_crudas):
+    if not filas_crudas:
+        return []
+    # La exportacion trae un titulo y un subtitulo arriba de la tabla; al abrirla
+    # en Excel y guardarla como .xlsx esas lineas quedan antes de los
+    # encabezados. Se busca la fila de encabezados (la que tiene "ip" y varias
+    # columnas conocidas) entre las primeras filas.
+    inicio = 0
+    for i, fila in enumerate(filas_crudas[:15]):
+        hs = [_sin_acentos((h or "").strip().lower()) for h in fila]
+        if "ip" in hs and sum(1 for h in hs if h in _INVENTARIO_HEADER_MAP) >= 3:
+            inicio = i
+            break
+    encabezados = [_sin_acentos((h or "").strip().lower()) for h in filas_crudas[inicio]]
     columnas = [_INVENTARIO_HEADER_MAP.get(h) for h in encabezados]
 
     filas_normalizadas = []
-    for fila_cruda in parser.filas[1:]:
-        if not any(c.strip() for c in fila_cruda if c):
+    for fila_cruda in filas_crudas[inicio + 1:]:
+        if not any((c or "").strip() for c in fila_cruda if isinstance(c, str)):
             continue
         fila = {}
         for idx, valor in enumerate(fila_cruda):
             if idx >= len(columnas) or not columnas[idx]:
                 continue
-            fila[columnas[idx]] = valor.strip() if valor else None
+            fila[columnas[idx]] = valor.strip() if isinstance(valor, str) and valor else None
 
         estado_raw = (fila.pop("_status_raw", None) or "").strip().lower()
         if estado_raw == "online":
@@ -91,6 +169,10 @@ def _parsear_inventario_html(contenido):
 
         rdp_raw = (fila.pop("_rdp_raw", None) or "").strip().lower()
         fila["has_rdp"] = rdp_raw in ("si", "sí", "yes", "true")
+        for campo_fecha in ("fecha_adquisicion", "garantia_hasta"):
+            fila[campo_fecha] = _fecha_iso(fila.get(campo_fecha))
+        fila["critico"] = _si_no(fila.pop("_critico_raw", None))
+        fila["gestionado"] = _si_no(fila.pop("_gestionado_raw", None))
 
         if fila.get("ip"):
             filas_normalizadas.append(fila)
@@ -236,6 +318,7 @@ def _leer_xlsx(archivo_like):
             nombre = sheet.attrib.get("name", "")
             rid = sheet.attrib.get(f"{_XLSX_REL_NS}id")
             target = rel_por_id.get(rid, "")
+            target = target.lstrip("/")  # algunos generadores usan ruta absoluta (/xl/worksheets/...)
             ruta = target if target.startswith("xl/") else f"xl/{target}"
             hojas.append((nombre, ruta))
 

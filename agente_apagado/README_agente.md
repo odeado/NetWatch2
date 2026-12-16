@@ -186,3 +186,64 @@ Nota: `agente_apagado/netwatch_agente.ps1` y
 `agente_apagado/NetWatchAgente/netwatch_agente.ps1` son ahora identicos (la
 copia de la raiz estaba desactualizada y es la que usa
 `instalar_agente.bat`). Si cambias una, copia la otra.
+
+## Version 1.2.0 (2026-12-02) -- inventario automatico con aprobacion
+
+Ademas de apagar/reiniciar, el agente ahora reporta el **inventario real** de
+la PC (N. de serie, RAM, disco, CPU, GPU, placa, Windows, Office, antivirus,
+marca, modelo y MAC, leidos por WMI) en Firebase: `inventario_agentes/{NOMBRE-PC}`.
+Se envia **una vez al dia** y **despues de cada reinicio de Windows** (un cambio
+de RAM o disco obliga a apagar la PC). La clave es el nombre de la PC, no la
+IP, asi que sirve para notebooks de casa con IP dinamica.
+
+NetWatch lo lee al abrir Administracion > Inventario de Equipos (como maximo
+cada 2 min, o con el boton "Revisar ahora"), lo asocia a la ficha por N. de
+serie, MAC, hostname (o el identificador del campo IP) o IP, y muestra en
+"Cambios detectados por el agente" lo que no coincide. **Nada se modifica solo:
+cada cambio se aprueba o rechaza a mano.** Un cambio rechazado no vuelve a
+proponerse mientras la PC reporte el mismo valor.
+
+Que se propone:
+- Datos objetivos (N. serie, RAM, disco, hostname): si no coinciden con la ficha.
+- Datos de texto (Windows, Office, antivirus, CPU, GPU, marca, modelo, placa):
+  solo si la ficha los tiene vacios o si la PC los reporta distintos a su
+  reporte anterior (Windows los nombra distinto a como se escriben a mano,
+  por eso no se comparan contra la ficha).
+
+**Reglas de Firebase:** la cuenta del agente debe poder escribir en
+`inventario_agentes` y la del servidor leerlo. Si tus reglas ya permiten a
+cualquier usuario autenticado leer/escribir, no hay que tocar nada. Si las
+restringiste por nodo, agrega `inventario_agentes` igual que `agentes_estado`.
+Si faltan permisos, el log del agente dice `ERROR enviando inventario ...
+Permission denied` (reintenta cada 30 min) y el panel muestra el error.
+
+**Actualizar una PC:** reemplaza solo `netwatch_agente.ps1` (igual que en 1.1.0).
+El log dice `Inventario enviado para NOMBRE-PC` y el heartbeat `agente v1.2.0`.
+Para reenviar de inmediato, borra `agente_inventario_estado.txt` de esa carpeta.
+
+## Version 1.3.0 - cambiar el nombre de la PC desde el panel
+
+Nueva orden `renombrar`: en Administracion > Inventario de Equipos > Editar > Identificacion aparece
+"Cambiar el nombre de la PC desde aqui". El agente usa WMI (`Win32_ComputerSystem.Rename`) y reporta el
+resultado en `agentes_estado/{ip}/ultima_orden`. Reglas:
+
+- Solo grupo de trabajo (si la PC esta en un dominio, el agente responde con error y no hace nada).
+- Nombre de 1 a 15 caracteres (letras, numeros, guiones; no solo numeros, sin guion al inicio o final).
+- Windows aplica el nombre nuevo al reiniciar; la orden puede pedir el reinicio (con aviso y cierre forzado).
+- Requiere agente v1.3.0 en esa PC: copiar el `netwatch_agente.ps1` nuevo (reemplaza al anterior).
+- Al terminar bien, el panel actualiza el hostname de la ficha y el inventario se reasocia por N. de serie / MAC.
+
+## Version 1.4.0 - version de Windows en el inventario
+
+El inventario diario incluye la version de Windows: en Windows 7/8 `SP1 64 bits` (service pack y bits), en Windows 10/11 la
+version (`22H2`, etc.). NetWatch la propone para el campo "Version" de la ficha, igual que el resto de los datos: la
+apruebas o rechazas en Administracion > Inventario de Equipos. Al subir de version, el agente reenvia el inventario solo (no
+hay que borrar `agente_inventario_estado.txt`).
+
+## Version 1.5.0 - encender PCs (Wake-on-LAN)
+
+Nueva orden `encender`: una PC encendida con el agente v1.5.0 actua de REPETIDOR y manda el paquete magico (UDP 9 y 7,
+broadcast de su subred) con las MAC de las PCs apagadas. Una PC apagada no puede recibir ordenes, por eso lo hace una
+vecina de la misma subred. NetWatch elige solo el repetidor (otra PC de la misma subred /24 con el agente 1.5.0 y aviso
+reciente). Requisitos en la PC a encender: Wake on LAN activado en la BIOS, "Permitir que este dispositivo reactive el
+equipo" + "Solo permitir un paquete magico" en la tarjeta de red, y conexion por cable.

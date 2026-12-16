@@ -133,7 +133,7 @@ function netwatchAplicarFiltros() {
 
   // offline primero (para verlos sin tener que buscarlos), despues por IP ascendente
   function grupoOrden(e) {
-    if (e.origen === 'manual') return 1; // los manuales no tienen deteccion real, van con los online
+    if (netwatchSinMonitoreo(e)) return 1; // los manuales no tienen deteccion real, van con los online
     return e.en_linea ? 1 : 0;
   }
   filtrados.sort(function (a, b) {
@@ -148,7 +148,7 @@ function netwatchAplicarFiltros() {
 function netwatchAgruparPorSubred() {
   const grupos = {};
   NETWATCH_EQUIPOS.forEach(function (e) {
-    if (e.origen === 'manual' || e.estado_deteccion === 'descartado') return;
+    if (netwatchSinMonitoreo(e) || e.estado_deteccion === 'descartado') return;
     const clave = e.subred || 'Sin subred';
     if (!grupos[clave]) {
       // El nombre mostrado sale del catalogo de Parametros y Red (por CIDR
@@ -253,6 +253,12 @@ const NETWATCH_UMBRAL_POSIBLE_FALLA_MIN = 15;
 // para no mostrar el mismo texto duplicado en la ficha-card.
 const NETWATCH_IPV4_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
+// Manuales o sin IP de red real (ej. notebooks 'Dinamica' con el hostname en el
+// campo IP): el escaner no los pinga, asi que no tienen estado online/offline.
+function netwatchSinMonitoreo(e) {
+  return e.origen === 'manual' || !NETWATCH_IPV4_RE.test(e.ip || '');
+}
+
 function netwatchMinutosDesde(iso) {
   if (!iso) return null;
   const entonces = new Date(iso.replace(' ', 'T'));
@@ -262,7 +268,7 @@ function netwatchMinutosDesde(iso) {
 
 function netwatchFichaHtml(e) {
   const online = !!e.en_linea;
-  const esManual = e.origen === 'manual';
+  const esManual = netwatchSinMonitoreo(e);
   const cardClass = e.sin_datos ? 'ficha-sin-datos' : esManual ? '' : (online ? 'ficha-online' : 'ficha-offline');
   const estadoClass = e.estado_deteccion === 'descartado' ? ' ficha-descartado' : '';
   const tieneResponsable = !!e.responsable;
@@ -759,6 +765,7 @@ function netwatchProbarAviso() {
 }
 
 function netwatchMostrarToast(ev) {
+  if (ev.tipo === 'reinicio') return;  // los reinicios solo van a la lista de Ultimos cambios, sin aviso emergente
   const cont = document.getElementById('toast-container');
   const tipo = ev.tipo;
   const label = ev.prueba ? 'Prueba de notificación' : tipo === 'online' ? 'Equipo conectado' : tipo === 'offline' ? 'Equipo desconectado' : 'Nuevo equipo detectado';
@@ -834,7 +841,7 @@ function netwatchRenderEventos() {
   }
   vacio.style.display = 'none';
   ul.innerHTML = items.map(function (ev) {
-    const label = ev.tipo === 'online' ? 'Volvio online' : ev.tipo === 'offline' ? 'Paso a offline' : 'Nuevo equipo';
+    const label = ev.tipo === 'online' ? 'Volvio online' : ev.tipo === 'offline' ? 'Paso a offline' : ev.tipo === 'reinicio' ? 'PC reiniciada' : 'Nuevo equipo';
     const titulo = ev.responsable || ev.hostname || ev.ip;
     const clickeable = !!ev.equipo_id;
     const onclick = clickeable ? ' onclick="netwatchResaltarFicha(' + ev.equipo_id + ')"' : '';

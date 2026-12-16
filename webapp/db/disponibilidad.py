@@ -22,7 +22,7 @@ def list_recent_events(limit=20, after_id=None):
             FROM eventos
             LEFT JOIN equipos ON equipos.id = eventos.equipo_id
             WHERE equipos.estado_deteccion!='descartado' AND equipos.sin_datos=0
-              AND eventos.tipo IN ('online','offline','nuevo')
+              AND eventos.tipo IN ('online','offline','nuevo','reinicio')
               AND (? IS NULL OR eventos.id>?)
             ORDER BY CASE WHEN ? IS NOT NULL THEN eventos.id END ASC, eventos.id DESC LIMIT ?
             """,

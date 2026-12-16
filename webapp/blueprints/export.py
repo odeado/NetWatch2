@@ -32,6 +32,7 @@ def export_equipos_csv():
         "CPU", "RAM", "Almacenamiento", "GPU", "Placa madre",
         "Estado ciclo de vida", "Critico", "Gestionado",
         "Dispositivo de red", "Puerto", "Tickets abiertos", "Notas",
+        "OS", "Version Windows", "Office", "Antivirus", "Categoria",
     ])
     for e in equipos:
         confianza = f"{e.get('confidence_label') or ''} ({e.get('confidence_score') or ''})".strip()
@@ -50,6 +51,7 @@ def export_equipos_csv():
             e.get("dispositivo_nombre"), e.get("puerto"),
             ticket_counts.get(e["id"], 0),
             e.get("notas"),
+            e.get("os"), e.get("os_version"), e.get("office"), e.get("antivirus"), e.get("categoria"),
         ])
 
     filename = "netwatch_inventario_" + datetime.now().strftime("%Y%m%d_%H%M") + ".csv"
@@ -75,8 +77,10 @@ def export_equipos_excel():
 
     columnas = [
         "Hostname", "IP", "MAC", "Estado Red", "Deteccion", "Responsable", "Sucursal",
-        "Ciudad", "Departamento", "Marca", "Modelo", "N. Serie", "OS", "Office",
+        "Ciudad", "Departamento", "Marca", "Modelo", "N. Serie", "OS", "Version Windows", "Office",
         "Antivirus", "Dispositivo de red", "Puerto", "Tickets abiertos", "Critico", "Notas",
+        "Categoria", "CPU", "RAM", "Almacenamiento", "GPU", "Placa madre",
+        "Fecha adquisicion", "Garantia hasta", "Estado ciclo de vida", "Gestionado",
     ]
 
     filas_html = []
@@ -115,6 +119,7 @@ def export_equipos_excel():
             f"<td>{esc(e.get('modelo'))}</td>",
             f"<td>{esc(e.get('numero_serie'))}</td>",
             f"<td>{esc(e.get('os'))}</td>",
+            f"<td>{esc(e.get('os_version'))}</td>",
             f"<td>{esc(e.get('office'))}</td>",
             f"<td>{esc(e.get('antivirus'))}</td>",
             f"<td>{esc(e.get('dispositivo_nombre'))}</td>",
@@ -122,6 +127,16 @@ def export_equipos_excel():
             tickets_html,
             critico_html,
             f"<td>{esc(e.get('notas'))}</td>",
+            f"<td>{esc(e.get('categoria'))}</td>",
+            f"<td>{esc(e.get('cpu'))}</td>",
+            f"<td>{esc(e.get('ram'))}</td>",
+            f"<td>{esc(e.get('almacenamiento'))}</td>",
+            f"<td>{esc(e.get('gpu'))}</td>",
+            f"<td>{esc(e.get('placa_madre'))}</td>",
+            f"<td>{esc(e.get('fecha_adquisicion'))}</td>",
+            f"<td>{esc(e.get('garantia_hasta'))}</td>",
+            f"<td>{esc(e.get('estado_ciclo_vida'))}</td>",
+            "<td>Si</td>" if e.get("gestionado") else "<td>No</td>",
         ]
         filas_html.append("<tr>" + "".join(celdas) + "</tr>")
 

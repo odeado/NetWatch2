@@ -62,6 +62,21 @@
     {% endif %}
     <label>IP / identificador <input type="text" name="ip" value="{{ e.ip or '' }}" required></label>
     <label>Hostname <input type="text" name="hostname" value="{{ e.hostname or '' }}" placeholder="Ej: PC-RECEPCION"></label>
+    {% if e.id and e.ip and e.ip.count('.') == 3 and e.ip.replace('.', '').isdigit() %}
+    <div class="renombrar-pc full" data-equipo-id="{{ e.id }}" style="grid-column: 1 / -1;">
+      <label>Cambiar el nombre de la PC desde aqui (lo hace el agente, hace falta v1.3.0)
+        <input type="text" class="renombrar-pc-nombre" maxlength="15" placeholder="Ej: ANT-ADM-JPEREZ" autocomplete="off">
+      </label>
+      <label style="display:flex; gap:6px; align-items:center;"><input type="checkbox" class="renombrar-pc-reiniciar" checked> Reiniciar la PC para aplicarlo (Windows solo cambia el nombre al reiniciar)</label>
+      <button type="button" class="btn btn-confirm" onclick="netwatchRenombrarPc(this)">Cambiar nombre de la PC</button>
+      <p class="field-hint renombrar-pc-estado" role="status"></p>
+    </div>
+    <div class="encender-pc full" data-equipo-id="{{ e.id }}" style="grid-column: 1 / -1;">
+      <button type="button" class="btn btn-confirm" onclick="netwatchEncenderDesdeFicha(this)"
+              title="Wake-on-LAN: lo manda otra PC encendida de su misma red con el agente 1.5.0. Necesita la MAC en esta ficha.">Encender esta PC (Wake-on-LAN)</button>
+      <p class="field-hint encender-pc-estado" role="status"></p>
+    </div>
+    {% endif %}
     <label>MAC <input type="text" name="mac" value="{{ e.mac or '' }}" placeholder="Ej: AA:BB:CC:DD:EE:FF" maxlength="17" autocomplete="off" oninput="netwatchFormatearMac(this, event)" onblur="netwatchFormatearMac(this)"></label>
   </fieldset>
 
@@ -114,6 +129,7 @@
   <fieldset class="fieldset-solo-pc" {% if es_dispositivo_red %}style="display:none"{% endif %}>
     <legend>Software</legend>
     <label>Sistema operativo <input type="text" name="os" value="{{ e.os or '' }}" placeholder="Ej: Windows 10 Pro"></label>
+    <label>Version de Windows <input type="text" name="os_version" value="{{ e.os_version or '' }}" placeholder="Ej: SP1 64 bits / 22H2"></label>
     <label>Office <input type="text" name="office" value="{{ e.office or '' }}" placeholder="Ej: Office 2016"></label>
     <label>Antivirus <input type="text" name="antivirus" value="{{ e.antivirus or '' }}" placeholder="Ej: ESET Security"></label>
   </fieldset>

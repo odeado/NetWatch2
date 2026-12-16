@@ -8,6 +8,14 @@
 /* --- v8: administracion / directorio de responsables --- */
 .nav-links { display: flex; gap: 10px; }
 .usuarios-table td { vertical-align: middle; }
+/* Inventario de Equipos: Windows / Office / Antivirus en una sola linea con "..."
+   (el texto completo se ve al pasar el mouse) para no ensanchar ni apretar la tabla. */
+.usuarios-table td.celda-sw {
+  max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 12px;
+}
+#tabla-equipos { min-width: 1500px; }
+#tabla-equipos th, #tabla-equipos td { padding-left: 10px; padding-right: 10px; }
 .usuarios-table td.mono { font-family: 'Courier New', monospace; font-size: 12px; color: var(--muted); }
 .usuarios-table input {
   background: #0f1420; color: var(--text); border: 1px solid var(--border);
@@ -22,3 +30,5 @@
 .fila-seleccionada > td { background: rgba(52, 211, 153, 0.10); }
 .fila-seleccionada:hover > td { background: rgba(52, 211, 153, 0.16); }
 
+
+.badge-cambios { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px; border-radius: 9px; background: #f59e0b; color: #111; font-size: 0.75rem; font-weight: 700; text-align: center; }

@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/panel-lateral-index.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/netwatch-theme.css', v='20261014') }}">
-<script src="{{ url_for('static', filename='formato_campos.js', v='20261014') }}"></script>
+<script src="{{ url_for('static', filename='formato_campos.js', v='20261216') }}"></script>
 </head>
 <body>
 {% import "_macros_equipo.html" as m %}
@@ -45,14 +45,18 @@
 
 {% if resumen_importacion %}
 <div class="import-resumen">
-  <strong>Importacion de inventario completa:</strong>
-  {{ resumen_importacion.creados }} equipo(s) nuevo(s) creado(s),
-  {{ resumen_importacion.actualizados }} completado(s) con datos que faltaban,
-  {{ resumen_importacion.sin_cambios }} sin cambios (ya estaban completos),
+  <strong>{% if resumen_importacion.simulado %}SIMULACION (no se guardo nada) &mdash; esto es lo que pasaria al importar:{% else %}Importacion de inventario completa:{% endif %}</strong>
+  {{ resumen_importacion.creados }} equipo(s) nuevo(s){% if not resumen_importacion.simulado %} creado(s){% endif %},
+  {{ resumen_importacion.actualizados }} {% if resumen_importacion.sobrescrito %}con datos {{ 'por actualizar' if resumen_importacion.simulado else 'actualizados' }}{% else %}completado(s) con datos que faltaban{% endif %},
+  {{ resumen_importacion.sin_cambios }} sin cambios,
   {{ resumen_importacion.omitidos }} omitido(s) (sin IP) &mdash; de {{ resumen_importacion.total }} filas en el archivo.
 </div>
 {% elif error == 'archivo_requerido' %}
 <div class="import-resumen import-resumen-error">Selecciona un archivo antes de importar.</div>
+{% elif error == 'archivo_pagina_web' %}
+<div class="import-resumen import-resumen-error">Excel guardo este archivo como "Pagina web" (los datos quedaron en una carpeta aparte). Abrelo en Excel, usa Guardar como y elige el tipo "Libro de Excel (*.xlsx)", y sube ese archivo.</div>
+{% elif error == 'archivo_invalido' %}
+<div class="import-resumen import-resumen-error">No se pudo leer el archivo. Usa el Excel exportado de NetWatch (.xls, .xlsx o .csv).</div>
 {% elif error == 'archivo_sin_filas' %}
 <div class="import-resumen import-resumen-error">No se encontraron filas de datos en ese archivo (revisa que sea la tabla exportada correcta).</div>
 {% elif error == 'ip_duplicada' %}
@@ -60,6 +64,119 @@
 {% elif error == 'ip_requerida' %}
 <div class="import-resumen import-resumen-error">La IP/identificador no puede quedar vacio -- no se guardo ese cambio (el resto de los campos si se guardaron).</div>
 {% endif %}
+
+{# Cambios de inventario que detecto el agente de cada PC (agente >= 1.2.0):
+   NO se aplican solos, el tecnico aprueba o rechaza cada uno. #}
+<details id="cambios-inventario" class="manual-add"{% if cambios_inventario or inventario_error %} open{% endif %}>
+  <summary>Cambios detectados por el agente{% if cambios_inventario %} &mdash; <strong>{{ cambios_inventario|length }} por revisar</strong>{% endif %}</summary>
+  {% if cambios_resueltos is not none %}
+  <div class="import-resumen">{{ cambios_resueltos }} cambio(s) resuelto(s).</div>
+  {% endif %}
+  {% if inventario_error %}
+  <div class="import-resumen import-resumen-error">No se pudo leer el inventario de los agentes: {{ inventario_error }}</div>
+  {% endif %}
+  <p class="muted small">Cada PC con el agente reporta su hardware (serie, RAM, disco, Windows, Office, antivirus...). Si algo no coincide con la ficha, o la PC lo reporta distinto a la vez anterior, aparece aqui. Nada se cambia hasta que lo apruebes.</p>
+  <form method="post" action="{{ url_for('admin.revisar_cambios_inventario') }}"><button type="submit" class="btn btn-ghost">Revisar ahora</button></form>
+
+  {% if cambios_inventario %}
+  <form method="post" action="{{ url_for('admin.resolver_cambios_inventario') }}">
+    <div class="table-scroll">
+    <table class="usuarios-table">
+      <thead><tr>
+        <th><input type="checkbox" title="Marcar todos" onclick="document.querySelectorAll('.cambio-check').forEach(function (c) { c.checked = this.checked; }, this)"></th>
+        <th>Equipo</th><th>Dato</th><th>La ficha dice</th><th>La PC reporta</th><th>Por que</th><th>Detectado</th>
+      </tr></thead>
+      <tbody>
+      {% for c in cambios_inventario %}
+      <tr>
+        <td><input type="checkbox" class="cambio-check" name="cambio_ids" value="{{ c.id }}"></td>
+        <td class="empleado-nombre">{{ c.equipo_hostname or c.equipo_ip or '-' }}{% if c.equipo_responsable %} <span class="muted">({{ c.equipo_responsable }})</span>{% endif %}{% if c.equipo_ip %}<br><span class="muted small">{{ c.equipo_ip }}</span>{% endif %}</td>
+        <td>{{ c.etiqueta }}</td>
+        <td class="muted">{{ c.valor_actual or '(vacio)' }}</td>
+        <td style="color: var(--green)"><strong>{{ c.valor_nuevo }}</strong></td>
+        <td class="muted small">{{ c.motivo }}</td>
+        <td class="muted small">{{ (c.detectado_en or '')[:16]|replace('T', ' ') }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p>
+      <button type="submit" name="accion" value="aprobar" class="btn btn-confirm">Aprobar marcados</button>
+      <button type="submit" name="accion" value="rechazar" class="btn btn-ghost">Rechazar marcados</button>
+      <label class="checkbox" style="display:inline-block; margin-left:12px"><input type="checkbox" name="todos" value="1"> aplicar a TODOS los pendientes</label>
+    </p>
+  </form>
+  {% else %}
+  <p class="empty small">No hay cambios pendientes.</p>
+  {% endif %}
+
+  {% if agentes_sin_asociar %}
+  <p class="muted small"><strong>PCs con agente que no se pudieron asociar a ninguna ficha</strong> (crea la ficha o completa su N. de serie / MAC / hostname y se asociaran solas):
+    {% for a in agentes_sin_asociar %}{{ a.hostname }}{% if a.ips %} [{{ a.ips }}]{% endif %}{% if a.serie %} (serie {{ a.serie }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+  {% endif %}
+
+  {% macro tabla_agente(a) %}
+    <p><strong>{{ a.hostname }}</strong> <span class="muted small">&middot; IP {{ a.ip_ficha or '-' }} &middot; reporto {{ (a.reportado_en or '')[:16]|replace('T', ' ') }} (UTC){% if a.agente_version %} &middot; agente v{{ a.agente_version }}{% endif %}</span></p>
+    <div class="table-scroll">
+    <table class="usuarios-table">
+      <thead><tr><th>Dato</th><th>La ficha dice</th><th>La PC reporta</th><th>Estado</th></tr></thead>
+      <tbody>
+      {% for f in a.filas %}
+      <tr>
+        <td>{{ f.etiqueta }}</td>
+        <td class="muted">{{ f.ficha or '(vacio)' }}</td>
+        <td>{{ f.pc or '-' }}</td>
+        <td class="small">
+          {% if f.estado == 'igual' %}<span style="color: var(--green)">Coincide</span>
+          {% elif f.estado == 'falta' %}<span style="color: var(--blue)">Falta en la ficha{% if f.pendiente %} &mdash; en cambios por revisar{% endif %}</span>
+          {% elif f.estado == 'distinto' %}<span style="color: #f59e0b">No coincide{% if f.pendiente %} &mdash; en cambios por revisar{% else %} (ya revisado){% endif %}</span>
+          {% elif f.estado == 'texto' %}<span class="muted">Se escribe distinto (solo informativo)</span>
+          {% else %}<span class="muted">La PC no lo reporto</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  {% endmacro %}
+
+  {% set ag_nuevos = agentes_inventario|selectattr('pendientes')|list %}
+  {% set ag_revisados = agentes_inventario|rejectattr('pendientes')|list %}
+  {% if ag_nuevos %}
+  <details open>
+    <summary class="muted small">Lo que reporta cada PC con cambios por revisar ({{ ag_nuevos|length }}) &mdash; lo detectado, junto a lo que dice la ficha</summary>
+    {% for a in ag_nuevos %}{{ tabla_agente(a) }}{% endfor %}
+  </details>
+  {% endif %}
+
+  {% if cambios_recientes or ag_revisados %}
+  <details>
+    <summary class="muted small">Ultimos cambios resueltos{% if ag_revisados %} y PCs ya revisadas ({{ ag_revisados|length }}){% endif %}</summary>
+    {% if cambios_recientes %}
+    <table class="usuarios-table">
+      <thead><tr><th>Equipo</th><th>Dato</th><th>Antes</th><th>Despues</th><th>Resultado</th><th>Fecha</th></tr></thead>
+      <tbody>
+      {% for c in cambios_recientes %}
+      <tr>
+        <td>{{ c.equipo_hostname or c.equipo_ip or '-' }}{% if c.equipo_ip %}<br><span class="muted small">{{ c.equipo_ip }}</span>{% endif %}</td><td>{{ c.etiqueta }}</td>
+        <td class="muted">{{ c.valor_actual or '(vacio)' }}</td><td>{{ c.valor_nuevo }}</td>
+        <td>{{ {'aprobado': 'Aprobado', 'rechazado': 'Rechazado', 'obsoleto': 'Ya no aplicaba'}.get(c.estado, c.estado) }}</td>
+        <td class="muted small">{{ (c.resuelto_en or '')[:16]|replace('T', ' ') }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if ag_revisados %}
+    <details>
+      <summary class="muted small">PCs ya revisadas ({{ ag_revisados|length }}) &mdash; lo que reportaron, sin cambios por revisar</summary>
+      {% for a in ag_revisados %}{{ tabla_agente(a) }}{% endfor %}
+    </details>
+    {% endif %}
+  </details>
+  {% endif %}
+</details>
 
 {% if resumen_apagado %}
 <div class="import-resumen {{ 'import-resumen-error' if (resumen_apagado.ok == 0 or resumen_apagado.con_error > 0) else '' }}">
@@ -107,6 +224,8 @@
     Cargo, City, Department, Brand, Model, Serial Number, Location).</p>
   <form method="post" action="{{ url_for('admin.importar_inventario') }}" enctype="multipart/form-data" class="ticket-form">
     <label>Archivo <input type="file" name="archivo" accept=".xls,.xlsx,.html,.htm,.csv" required></label>
+    <label class="checkbox"><input type="checkbox" name="sobrescribir"> Sobrescribir datos existentes (para actualizar un Excel exportado y editado; celdas vacias no borran nada, y se guarda un respaldo de la base antes)</label>
+    <label class="checkbox"><input type="checkbox" name="simular"> Solo simular (muestra cuantos cambiarian, sin guardar)</label>
     <button type="submit" class="btn btn-primary">Importar inventario</button>
   </form>
 </details>
@@ -140,11 +259,13 @@
 
 <div class="admin-stats">
   <span class="admin-stat-chip"><strong>{{ equipos|length }}</strong> equipo{{ 's' if equipos|length != 1 else '' }} PC</span>
+  <span class="admin-stat-chip" title="PCs cuyo agente es la version {{ agente_version_actual }} (reporta inventario)"><strong>{{ agentes_resumen.nuevos }}</strong> con agente nuevo (v{{ agente_version_actual }} o superior)</span>
+  {% if agentes_resumen.antiguos %}<span class="admin-stat-chip" style="color:#f59e0b" title="Tienen un agente anterior: no reportan inventario hasta actualizar netwatch_agente.ps1"><strong>{{ agentes_resumen.antiguos }}</strong> con agente antiguo</span>{% endif %}
   <span class="admin-stat-chip"><strong>{{ usuarios|length }}</strong> usuario{{ 's' if usuarios|length != 1 else '' }} activo{{ 's' if usuarios|length != 1 else '' }}</span>
 </div>
 
 <div class="admin-toolbar">
-  <input type="text" id="buscador-equipos" class="admin-buscador" placeholder="Buscar por hostname, IP, marca, modelo, responsable o ubicacion...">
+  <input type="text" id="buscador-equipos" class="admin-buscador" placeholder="Buscar por hostname, IP, marca, modelo, Windows, version, Office, antivirus, responsable o ubicacion...">
 </div>
 
 <div class="categoria-tabs" id="categoria-tabs">
@@ -154,10 +275,24 @@
   {% endfor %}
   <button type="button" class="categoria-tab" data-categoria="__sin_categoria__" onclick="netwatchFiltrarCategoria(this)">Sin categoria</button>
 </div>
+<div class="categoria-tabs" id="agente-tabs">
+  <span class="muted small" style="align-self:center">Agente:</span>
+  <button type="button" class="categoria-tab activa" data-agente="" onclick="netwatchFiltrarAgente(this)">Todos</button>
+  <button type="button" class="categoria-tab" data-agente="con" onclick="netwatchFiltrarAgente(this)">Con agente</button>
+  <button type="button" class="categoria-tab" data-agente="activo" onclick="netwatchFiltrarAgente(this)" title="Aviso en los ultimos 10 minutos">Activo ahora</button>
+  <button type="button" class="categoria-tab" data-agente="inactivo" onclick="netwatchFiltrarAgente(this)" title="Tiene agente pero hace mas de 10 minutos que no avisa">Sin avisar</button>
+  <button type="button" class="categoria-tab" data-agente="nuevo" onclick="netwatchFiltrarAgente(this)" title="Agente v{{ agente_version_actual }}: reporta inventario">Agente nuevo</button>
+  <button type="button" class="categoria-tab" data-agente="antiguo" onclick="netwatchFiltrarAgente(this)" title="Tiene agente pero de una version anterior: falta actualizarlo">Agente antiguo</button>
+  <button type="button" class="categoria-tab" data-agente="sin" onclick="netwatchFiltrarAgente(this)">Sin agente</button>
+</div>
 
 <div class="import-resumen" id="barra-seleccion" style="display:none; align-items:center; justify-content:space-between; gap:12px;">
   <span id="contador-seleccion">0 seleccionados</span>
   <div style="display:flex; gap:8px;">
+    <button type="button" class="btn btn-ghost" onclick="netwatchEncenderSeleccionados()"
+            title="Wake-on-LAN: otra PC encendida de la misma red (con el agente 1.5.0) manda el paquete. Necesita la MAC en la ficha y Wake on LAN activo en la BIOS.">
+      Encender seleccionados
+    </button>
     <button type="button" class="btn btn-ghost" onclick="netwatchAbrirConfirmarApagado('reiniciar')"
             title="Reinicia (no apaga) -- util para probar que el agente NetWatch de esa PC esta funcionando, sin dejar un equipo apagado si algo sale mal.">
       Reiniciar seleccionados
@@ -172,6 +307,7 @@
     </form>
   </div>
 </div>
+<div class="import-resumen" id="encender-resumen" style="display:none; white-space:pre-line;"></div>
 
 <div class="import-resumen" id="barra-apagado-progreso" style="display:none;">
   <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
@@ -210,7 +346,7 @@
   <p class="empty">Todavia no hay equipos en el inventario. Importa un escaneo o agrega uno manualmente arriba.</p>
 {% else %}
 <div class="table-scroll">
-<table class="usuarios-table" id="tabla-equipos">
+<table class="usuarios-table" id="tabla-equipos" data-agente-actual="{{ agente_version_actual }}">
   <thead>
     <tr>
       <th><input type="checkbox" id="check-todos" onclick="netwatchToggleTodos(this)" title="Seleccionar todos"></th>
@@ -220,19 +356,21 @@
       <th>N. Serie</th>
       <th>Marca / Modelo</th>
       <th id="th-ram" style="cursor:pointer; user-select:none;" onclick="netwatchOrdenarPorRam()" title="Click para ordenar por memoria RAM">RAM &#8597;</th>
+      <th>Windows</th>
+      <th>Version</th>
+      <th>Office</th>
+      <th>Antivirus</th>
       <th>Responsable</th>
       <th>Ubicacion</th>
       <th>Departamento</th>
       <th>Estado Red</th>
-      <th>Agente</th>
-      <th>Deteccion</th>
-      <th>Agregado</th>
+      <th id="th-agente" style="cursor:pointer; user-select:none;" onclick="netwatchOrdenarPorAgente()" title="Click para ordenar por ultimo aviso del agente">Agente &#8597;</th>
       <th>Acciones</th>
     </tr>
   </thead>
   <tbody>
     {% for e in equipos %}
-    <tr data-id="{{ e.id }}" data-buscar="{{ ((e.hostname or '') ~ ' ' ~ e.ip ~ ' ' ~ (e.marca or '') ~ ' ' ~ (e.modelo or '') ~ ' ' ~ (e.numero_serie or '') ~ ' ' ~ (e.responsable or '') ~ ' ' ~ (e.ubicacion or '') ~ ' ' ~ (e.departamento or '') ~ ' ' ~ (e.categoria or '') ~ ' ' ~ (e.estado_deteccion or '') ~ ' ' ~ (e.ram or '') ~ ' ' ~ ('online' if e.en_linea else 'offline')) | lower }}"
+    <tr data-id="{{ e.id }}" data-buscar="{{ ((e.hostname or '') ~ ' ' ~ e.ip ~ ' ' ~ (e.marca or '') ~ ' ' ~ (e.modelo or '') ~ ' ' ~ (e.numero_serie or '') ~ ' ' ~ (e.responsable or '') ~ ' ' ~ (e.ubicacion or '') ~ ' ' ~ (e.departamento or '') ~ ' ' ~ (e.categoria or '') ~ ' ' ~ (e.estado_deteccion or '') ~ ' ' ~ (e.ram or '') ~ ' ' ~ (e.os or '') ~ ' ' ~ (e.os_version or '') ~ ' ' ~ (e.office or '') ~ ' ' ~ (e.antivirus or '') ~ ' ' ~ ('online' if e.en_linea else 'offline')) | lower }}"
         data-categoria="{{ e.categoria or '' }}" data-ram="{{ e.ram or '' }}">
       <td>
         <input type="checkbox" class="equipo-check" name="equipo_ids" value="{{ e.id }}"
@@ -244,6 +382,10 @@
       <td class="mono">{{ e.numero_serie or '-' }}</td>
       <td>{{ (e.marca or '-') }} {{ e.modelo or '' }}</td>
       <td>{{ e.ram or '-' }}</td>
+      <td class="celda-sw" title="{{ e.os or '' }}">{{ e.os or '-' }}</td>
+      <td class="celda-sw" title="{{ e.os_version or '' }}">{{ e.os_version or '-' }}</td>
+      <td class="celda-sw" title="{{ e.office or '' }}">{{ e.office or '-' }}</td>
+      <td class="celda-sw" title="{{ e.antivirus or '' }}">{{ e.antivirus or '-' }}</td>
       <td>
         {% if e.responsable_id %}
         <a href="#" class="ip-link" onclick="event.preventDefault(); netwatchAbrirPerfilResponsable({{ e.responsable_id }})" title="Ver ficha de {{ e.responsable }} y sus equipos asignados">{{ e.responsable }}</a>
@@ -253,29 +395,25 @@
       </td>
       <td>{{ e.ubicacion or '-' }}</td>
       <td>{{ e.departamento or '-' }}</td>
-      <td class="estado-red-cell" data-origen="{{ e.origen or '' }}">
-        {% if e.origen == 'manual' %}
-        <span class="tag" style="background:#2a3348;color:var(--blue)">Sin monitoreo</span>
+      {# Sin IP real (el campo IP trae un hostname, ej. notebooks "Dinamica"): el
+         escaner nunca los pinga, asi que no se puede saber si estan prendidos. #}
+      {# Un equipo manual con IP real SI se monitorea (el escaner lo pinga); solo es 'sin monitoreo' si aun no lo ha detectado nunca. #}
+      {% set sin_monitoreo = (e.origen == 'manual' and not e.ultima_deteccion) or not (e.ip.count('.') == 3 and e.ip.replace('.', '').isdigit()) %}
+      <td class="estado-red-cell" data-origen="{{ e.origen or '' }}"{% if sin_monitoreo %} data-sin-monitoreo="1"{% endif %}>
+        {% if sin_monitoreo %}
+        <span class="tag" style="background:#2a3348;color:var(--blue)" title="Este equipo no tiene IP de red fija, por eso no se puede saber si esta encendido">Sin monitoreo</span>
         {% else %}
         {% if e.sin_datos %}<span class="tag">Sin información reciente</span>{% else %}<span class="tag {{ 'tag-confirmado' if e.en_linea else 'tag-descartado' }}"><span class="dot {{ 'dot-on' if e.en_linea else 'dot-off' }}"></span> {{ 'Online' if e.en_linea else 'Offline' }}</span>{% endif %}
         {% endif %}
       </td>
-      <td class="agente-cell" data-visto="{{ e.agente_visto_en or '' }}" title="Agente de apagado/reinicio remoto (ver Editar equipo &gt; Apagar/Reiniciar)"><span class="muted">-</span></td>
-      <td><span class="tag tag-{{ e.estado_deteccion }}">{{ e.estado_deteccion }}</span></td>
-      <td>
-        {% if e.primera_deteccion %}
-          <span class="{{ 'badge badge-confiable' if e.primera_deteccion[:10] == hoy else 'muted' }}">{{ e.primera_deteccion[:10] }}</span>
-        {% else %}
-          <span class="muted">-</span>
-        {% endif %}
-      </td>
+      <td class="agente-cell" data-visto="{{ e.agente_visto_en or '' }}" data-version="{{ e.agente_version or '' }}" title="Agente de apagado/reinicio remoto (ver Editar equipo &gt; Apagar/Reiniciar)"><span class="muted">-</span></td>
       <td class="actions">
         <button type="button" class="btn btn-confirm" onclick="netwatchToggleAcordeon('equipo-{{ e.id }}')">Editar</button>
         <a href="{{ url_for('ficha', equipo_id=e.id, origen='inventario') }}" class="btn btn-ghost" target="_blank" rel="noopener" title="Ver tickets, historial RDP y disponibilidad de este equipo (se abre en una pestana nueva)">Ficha completa</a>
       </td>
     </tr>
     <tr class="acordeon-panel" id="panel-equipo-{{ e.id }}" style="display:{{ 'table-row' if error_equipo_id == e.id else 'none' }}">
-      <td colspan="15">
+      <td colspan="17">
         <form method="post" action="{{ url_for('ficha', equipo_id=e.id) }}" class="modal-form acordeon-form ficha-form" enctype="multipart/form-data">
           <input type="hidden" name="origen" value="inventario">
           {% if error_equipo_id == e.id %}
@@ -428,7 +566,7 @@
   const NETWATCH_URL_ADMIN_EQUIPOS = "{{ url_for('admin.admin_equipos') }}";
   const NETWATCH_URL_ESTADO_VIVO = "{{ url_for('admin.admin_equipos_estado_vivo') }}";
 </script>
-<script src="{{ url_for('static', filename='js/pages/admin_equipos.js', v='20261015') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/admin_equipos.js', v='20261216') }}"></script>
 
 </body>
 </html>

@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS equipos (
     ip_temporal INTEGER DEFAULT 0,
     notas TEXT,
     os TEXT,
+    os_version TEXT,
     office TEXT,
     antivirus TEXT,
     categoria TEXT
@@ -237,6 +238,19 @@ def init_db():
             estado TEXT NOT NULL DEFAULT 'pendiente',
             PRIMARY KEY (conocido_id, nuevo_id)
         );
+        CREATE TABLE IF NOT EXISTS agente_inventario (
+            clave TEXT PRIMARY KEY, hostname TEXT, equipo_id INTEGER,
+            payload TEXT, reportado_en TEXT, procesado_en TEXT
+        );
+        CREATE TABLE IF NOT EXISTS agente_arranque (
+            ip TEXT PRIMARY KEY, arranque_en TEXT, visto_en TEXT
+        );
+        CREATE TABLE IF NOT EXISTS cambios_inventario (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, equipo_id INTEGER NOT NULL,
+            campo TEXT NOT NULL, valor_actual TEXT, valor_nuevo TEXT, motivo TEXT,
+            agente_clave TEXT, detectado_en TEXT NOT NULL,
+            estado TEXT NOT NULL DEFAULT 'pendiente', resuelto_en TEXT
+        );
     """)
     if "en_linea" not in cols:
         conn.execute("ALTER TABLE equipos ADD COLUMN en_linea INTEGER DEFAULT 1")
@@ -256,6 +270,8 @@ def init_db():
         conn.execute("ALTER TABLE equipos ADD COLUMN origen TEXT DEFAULT 'scanner'")
     if "os" not in cols:
         conn.execute("ALTER TABLE equipos ADD COLUMN os TEXT")
+    if "os_version" not in cols:
+        conn.execute("ALTER TABLE equipos ADD COLUMN os_version TEXT")
     if "office" not in cols:
         conn.execute("ALTER TABLE equipos ADD COLUMN office TEXT")
     if "antivirus" not in cols:

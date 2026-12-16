@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NetWatch - Inicio monitor</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/monitor.css', v='20261214') }}">
+<script src="{{ url_for('static', filename='formato_campos.js', v='20261216') }}"></script>
+</head>
+<body>
+<header class="box top">
+  <div>
+    <h1>NetWatch · Inicio monitor</h1>
+    <small>Col 1: Encendidas · Col 2: Apagadas y sin monitoreo · Col 3: Estado en vivo</small>
+  </div>
+  <div style="display:flex;gap:10px;align-items:center">
+    <a href="{{ url_for('index') }}" class="chip">Inventario</a>
+    <a href="{{ url_for('admin.admin') }}" class="chip">Administración</a>
+    <span class="live" id="live"><i></i><span id="live-t">Conectando…</span></span>
+  </div>
+</header>
+
+<section class="box bar">
+  <select id="intervalo" title="Cada cuánto se actualiza">
+    <option value="3000">Cada 3 seg</option><option value="5000" selected>Cada 5 seg</option>
+    <option value="10000">Cada 10 seg</option><option value="30000">Cada 30 seg</option>
+  </select>
+  <button class="vd" id="b-iniciar" disabled>Iniciar</button>
+  <button class="rj" id="b-detener">Detener</button>
+  <button class="az" id="b-ahora">Revisar ahora</button>
+  <button id="b-sonido">Sonido: On</button>
+  <span class="sp"></span>
+  <select id="f-subred" title="Filtrar todo por subred"><option value="">Todas las subredes</option></select>
+</section>
+
+<section class="kpis">
+  <div class="box kpi"><div class="ic" style="background:#0f2c24;color:var(--grn)">●</div><div><b id="k-on">-</b><span>Encendidas</span></div></div>
+  <div class="box kpi"><div class="ic" style="background:#2c1317;color:var(--red)">●</div><div><b id="k-off">-</b><span>Apagadas</span></div></div>
+  <div class="box kpi"><div class="ic" style="background:#2c2613;color:var(--amb)">●</div><div><b id="k-sd">-</b><span>Sin monitoreo</span></div></div>
+  <div class="box kpi"><div class="ic" style="background:#1b1738;color:var(--vio)">◷</div><div><b id="k-hora">--:--:--</b><span id="k-ciclo">Ciclo #0</span></div></div>
+</section>
+
+<main class="cols">
+  <section class="box col">
+    <div class="ch"><h2>1. Encendidas <span class="pill p-g" id="c-on">0</span></h2>
+      <div class="chips" id="chips-on"><span class="chip on" data-v="todas">Todas</span><span class="chip" data-v="agente">Con tickets</span><span class="chip" data-v="critico">Críticas</span></div></div>
+    <input class="q" id="q-on" type="search" placeholder="Filtrar encendidas por nombre, IP, sucursal…">
+    <div class="lista" id="l-on"></div>
+  </section>
+
+  <section class="box col">
+    <div class="ch"><h2>2. Apagadas <span class="pill p-r" id="c-off">0</span></h2>
+      <div class="chips" id="chips-off"><span class="chip on" data-v="apagadas">Apagadas</span><span class="chip" data-v="sindatos">Sin monitoreo</span></div></div>
+    <input class="q" id="q-off" type="search" placeholder="Filtrar apagadas por nombre, IP, sucursal…">
+    <div class="lista" id="l-off"></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+      <label style="font-size:11px;color:var(--mut)"><input type="checkbox" id="sel-todas" style="padding:0"> Todas</label>
+      <button class="vd" id="b-encender" disabled>Encender seleccionadas (Wake-on-LAN)</button>
+    </div>
+    <div class="msg" id="msg-wol"></div>
+  </section>
+
+  <section class="box col">
+    <div class="ch"><h2>3. Estado en vivo <span class="pill p-b" id="c-ev">0</span></h2>
+      <div class="chips" id="chips-ev"><span class="chip on" data-v="todo">Todo</span><span class="chip" data-v="offline">Caídas</span><span class="chip" data-v="online">Recuperadas</span><span class="chip" data-v="reinicio">Reinicios</span></div></div>
+    <input class="q" id="q-ev" type="search" placeholder="Filtrar cambios por nombre o IP…">
+    <div class="lista" id="l-ev"></div>
+  </section>
+</main>
+<script src="{{ url_for('static', filename='js/pages/monitor.js', v='20261214') }}"></script>
+</body>
+</html>

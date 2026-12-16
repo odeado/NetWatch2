@@ -52,7 +52,19 @@ $RutaUltimaOrden = Join-Path $CarpetaScript "agente_ultima_orden.txt"
 #   con datos sin guardar bloqueaba el reinicio y la PC se quedaba con el
 #   cartel "Estas a punto de cerrar la sesion" para siempre. La orden puede
 #   traer forzar=false para no forzar.
-$AgenteVersion = "1.1.1"
+#   1.2.0 (2026-12-02): el agente tambien reporta el INVENTARIO de la PC
+#   (serie, RAM, disco, CPU, Windows, Office, antivirus, marca, modelo, MAC)
+#   en inventario_agentes/{HOSTNAME}, una vez al dia y tras cada reinicio de
+#   Windows. NetWatch compara contra la ficha y propone los cambios para que
+#   el tecnico los apruebe; el agente no modifica la ficha.
+#   1.3.0 (2026-12-03): nueva orden "renombrar": cambia el nombre de la PC
+#   desde el panel (solo grupo de trabajo). Windows lo aplica al reiniciar; la
+#   orden puede pedir el reinicio. El resultado vuelve en ultima_orden.
+#   1.4.0 (2026-12-05): el inventario incluye la VERSION de Windows (Windows 7/8:
+#   "SP1 64 bits"; Windows 10/11: 22H2, etc.) y se reenvia al subir de version.
+#   1.5.0 (2026-12-14): nueva orden "encender" (Wake-on-LAN): esta PC manda el paquete
+#   magico a su red para encender otras PCs apagadas; las MAC vienen en la orden.
+$AgenteVersion = "1.5.0"
 
 function Escribir-Log {
     param([string]$Mensaje)
@@ -426,6 +438,170 @@ foreach ($ip in $ipsLocales) {
     $forzar = $true
     if ($orden.forzar -eq $false) { $forzar = $false }
 
+    # --- Orden "renombrar" (agente v1.3.0): cambia el nombre de la PC (solo
+    # grupo de trabajo; en dominio hace falta una cuenta del dominio y NO se
+    # intenta). Windows aplica el nombre nuevo al REINICIAR; la orden puede
+    # pedir el reinicio (reiniciar=true). ---
+    if ($accion -eq "renombrar") {
+        $nombreNuevo = ""
+        if ($orden.nombre_nuevo) { $nombreNuevo = ([string]$orden.nombre_nuevo).Trim() }
+        $reiniciarDespues = $false
+        if ($orden.reiniciar -eq $true) { $reiniciarDespues = $true }
+        $nombreActual = [string]$env:COMPUTERNAME
+
+        try { Set-Content -Path $RutaUltimaOrden -Value $idOrden -ErrorAction Stop } catch {
+            Escribir-Log "AVISO: no se pudo guardar $RutaUltimaOrden ($($_.Exception.Message)) -- sin proteccion anti-bucle para esta orden."
+        }
+
+        $resultadoOrden = "ok"
+        $codigoSalida = 0
+        $detalleOrden = ""
+
+        $nombreValido = $true
+        if ($nombreNuevo -notmatch '^[A-Za-z0-9-]{1,15}$') { $nombreValido = $false }
+        if ($nombreNuevo -match '^[0-9]+$') { $nombreValido = $false }
+        if ($nombreNuevo.StartsWith("-") -or $nombreNuevo.EndsWith("-")) { $nombreValido = $false }
+
+        if (-not $nombreValido) {
+            $resultadoOrden = "error"
+            $codigoSalida = -2
+            $detalleOrden = "nombre no valido: '$nombreNuevo' (1 a 15 letras, numeros o guiones)"
+        } elseif ($nombreNuevo.ToUpper() -eq $nombreActual.ToUpper()) {
+            $resultadoOrden = "ignorada"
+            $detalleOrden = "la PC ya se llama $nombreActual"
+        } else {
+            try {
+                $cs = Get-WmiObject Win32_ComputerSystem -ErrorAction Stop
+                if ($cs.PartOfDomain) {
+                    $resultadoOrden = "error"
+                    $codigoSalida = -3
+                    $detalleOrden = "la PC esta en un dominio; el agente solo renombra equipos en grupo de trabajo"
+                } else {
+                    $rr = $cs.Rename($nombreNuevo, $null, $null)
+                    $codigoSalida = [int]$rr.ReturnValue
+                    if ($codigoSalida -ne 0) {
+                        $resultadoOrden = "error"
+                        $detalleOrden = "Windows rechazo el cambio de nombre (codigo $codigoSalida)"
+                    } else {
+                        $detalleOrden = "renombrada de $nombreActual a $nombreNuevo"
+                    }
+                }
+            } catch {
+                $resultadoOrden = "error"
+                $codigoSalida = -1
+                $detalleOrden = $_.Exception.Message
+            }
+        }
+
+        if ($resultadoOrden -eq "ok") {
+            if ($reiniciarDespues) {
+                try {
+                    $shutdownExe = Join-Path $env:WINDIR "System32\shutdown.exe"
+                    $argsRen = @("/r", "/t", [string]$avisoSegundos, "/c", $mensaje)
+                    if ($forzar) { $argsRen += "/f" }
+                    & $shutdownExe $argsRen
+                    if ($LASTEXITCODE -ne 0) {
+                        $detalleOrden = $detalleOrden + " (pero shutdown.exe devolvio el codigo ${LASTEXITCODE} - reiniciar la PC a mano)"
+                    } else {
+                        $detalleOrden = $detalleOrden + " (reiniciando en $avisoSegundos s)"
+                    }
+                } catch {
+                    $detalleOrden = $detalleOrden + " (no se pudo reiniciar: $($_.Exception.Message))"
+                }
+            } else {
+                $detalleOrden = $detalleOrden + " (se aplica al reiniciar la PC)"
+            }
+            Escribir-Log "Orden $idOrden renombrar OK para $ip : $detalleOrden"
+        } else {
+            Escribir-Log "Orden $idOrden renombrar: $resultadoOrden para $ip : $detalleOrden"
+        }
+
+        Reportar-Resultado -Ip $ip -IdOrden $idOrden -Accion "renombrar" -Resultado $resultadoOrden -Codigo $codigoSalida -Detalle $detalleOrden
+        try { Llamar-Http -Url $urlComando -Metodo "DELETE" -Cuerpo "" | Out-Null } catch {
+            Escribir-Log "ERROR borrando la orden ya ejecutada para $ip : $($_.Exception.Message)"
+        }
+        continue
+    }
+
+    # --- Orden "encender" (agente v1.5.0): Wake-on-LAN. Esta PC hace de REPETIDOR: manda
+    # el paquete magico a la red local para encender otras PCs apagadas (la orden trae sus MAC).
+    # Una PC apagada no puede recibir ordenes por Firebase, por eso lo manda una vecina. ---
+    if ($accion -eq "encender") {
+        try { Set-Content -Path $RutaUltimaOrden -Value $idOrden -ErrorAction Stop } catch {
+            Escribir-Log "AVISO: no se pudo guardar $RutaUltimaOrden ($($_.Exception.Message)) -- sin proteccion anti-bucle para esta orden."
+        }
+        $resultadoOrden = "ok"
+        $codigoSalida = 0
+        $detalleOrden = ""
+        $listaMacs = @()
+        if ($orden.macs) { $listaMacs = ([string]$orden.macs).Split(",") }
+
+        # Broadcast de la subred de ESTA IP (ej. 172.30.100.255) a partir de la mascara.
+        $bcast = "255.255.255.255"
+        try {
+            $adaps = Get-WmiObject Win32_NetworkAdapterConfiguration -Filter "IPEnabled = TRUE"
+            foreach ($ad in $adaps) {
+                for ($k = 0; $k -lt $ad.IPAddress.Count; $k++) {
+                    if ($ad.IPAddress[$k] -eq $ip) {
+                        $ipB = ([System.Net.IPAddress]::Parse($ip)).GetAddressBytes()
+                        $mkB = ([System.Net.IPAddress]::Parse([string]$ad.IPSubnet[$k])).GetAddressBytes()
+                        $bb = New-Object byte[] 4
+                        for ($j = 0; $j -lt 4; $j++) { $bb[$j] = [byte]($ipB[$j] -bor (255 - $mkB[$j])) }
+                        $bcast = ("{0}.{1}.{2}.{3}" -f $bb[0], $bb[1], $bb[2], $bb[3])
+                    }
+                }
+            }
+        } catch {}
+
+        $enviados = 0
+        $invalidas = 0
+        $udp = $null
+        try {
+            $extremoLocal = New-Object System.Net.IPEndPoint -ArgumentList @([System.Net.IPAddress]::Parse($ip), 0)
+            $udp = New-Object System.Net.Sockets.UdpClient -ArgumentList $extremoLocal
+            $udp.EnableBroadcast = $true
+            foreach ($m in $listaMacs) {
+                $mm = ($m.Trim().ToUpper()) -replace '[^0-9A-F]', ''
+                if ($mm.Length -ne 12) { $invalidas++; continue }
+                $macBytes = New-Object byte[] 6
+                for ($j = 0; $j -lt 6; $j++) { $macBytes[$j] = [Convert]::ToByte($mm.Substring($j * 2, 2), 16) }
+                $paquete = New-Object byte[] 102
+                for ($j = 0; $j -lt 6; $j++) { $paquete[$j] = 255 }
+                for ($rep = 0; $rep -lt 16; $rep++) {
+                    for ($j = 0; $j -lt 6; $j++) { $paquete[6 + ($rep * 6) + $j] = $macBytes[$j] }
+                }
+                foreach ($destino in @($bcast, "255.255.255.255")) {
+                    foreach ($puerto in @(9, 7)) {
+                        [void]$udp.Send($paquete, $paquete.Length, $destino, $puerto)
+                    }
+                }
+                $enviados++
+            }
+        } catch {
+            $resultadoOrden = "error"
+            $codigoSalida = -1
+            $detalleOrden = $_.Exception.Message
+        }
+        if ($udp -ne $null) { try { $udp.Close() } catch {} }
+
+        if ($resultadoOrden -eq "ok") {
+            if ($enviados -eq 0) {
+                $resultadoOrden = "error"
+                $codigoSalida = -2
+                $detalleOrden = "la orden no traia ninguna MAC valida"
+            } else {
+                $detalleOrden = "paquete magico enviado a $enviados equipo(s) por broadcast $bcast"
+                if ($invalidas -gt 0) { $detalleOrden = $detalleOrden + " ($invalidas MAC invalida(s) omitida(s))" }
+            }
+        }
+        Escribir-Log "Orden $idOrden encender: $resultadoOrden - $detalleOrden"
+        Reportar-Resultado -Ip $ip -IdOrden $idOrden -Accion "encender" -Resultado $resultadoOrden -Codigo $codigoSalida -Detalle $detalleOrden
+        try { Llamar-Http -Url $urlComando -Metodo "DELETE" -Cuerpo "" | Out-Null } catch {
+            Escribir-Log "ERROR borrando la orden ya ejecutada para $ip : $($_.Exception.Message)"
+        }
+        continue
+    }
+
     $bandera = $null
     if ($accion -eq "apagar") { $bandera = "/s" }
     elseif ($accion -eq "reiniciar") { $bandera = "/r" }
@@ -531,6 +707,173 @@ foreach ($ip in $ipsLocales) {
         Escribir-Log "Heartbeat OK para $ip ($env:COMPUTERNAME, agente v$AgenteVersion)."
     } catch {
         Escribir-Log "ERROR enviando heartbeat para $ip : $($_.Exception.Message)"
+    }
+}
+
+# --- 5. Inventario del equipo (agente v1.2.0) -------------------------------
+# Lee el hardware/software real por WMI y lo deja en Firebase
+# (inventario_agentes/{HOSTNAME}) para que NetWatch detecte cambios (serie, RAM,
+# disco, Windows, Office, antivirus...) y se los muestre al tecnico para que
+# los APRUEBE. El agente NUNCA modifica la ficha por su cuenta. Se envia una
+# vez al dia y cada vez que Windows se reinicio desde el ultimo envio (un
+# cambio de RAM/disco obliga a apagar la PC). La clave es el nombre de la PC y
+# no su IP: un notebook de casa con IP dinamica sigue siendo el mismo equipo.
+$ValoresBasuraInv = @("to be filled by o.e.m.", "system product name", "system manufacturer",
+    "default string", "not applicable", "none", "o.e.m", "not specified", "unknown", "n/a", "")
+
+function Limpiar-ValorInv($s) {
+    if ($s -eq $null) { return "" }
+    $t = $s.ToString().Trim()
+    if ($ValoresBasuraInv -contains $t.ToLower()) { return "" }
+    if ($t.Length -gt 150) { $t = $t.Substring(0, 150) }
+    return $t
+}
+
+function Obtener-InventarioLocal {
+    $inv = @{}
+    $inv["hostname"] = $env:COMPUTERNAME
+
+    $macs = @()
+    try {
+        $adap = Get-WmiObject Win32_NetworkAdapterConfiguration -Filter "IPEnabled = TRUE"
+        foreach ($a in $adap) {
+            if ($a.MACAddress) { $macs += $a.MACAddress.Replace("-", ":").ToUpper() }
+        }
+    } catch {}
+    $inv["macs"] = $macs
+
+    $osTxt = ""
+    try {
+        $oi = Get-WmiObject Win32_OperatingSystem
+        $osTxt = Limpiar-ValorInv $oi.Caption
+        if ($oi.OSArchitecture) { $osTxt = "$osTxt ($($oi.OSArchitecture))" }
+    } catch {}
+    $inv["os"] = $osTxt
+
+    # Version de Windows (agente v1.4.0): Windows 7/8 -> "SP1 64 bits"; Windows 10/11 -> su
+    # version (ej. 22H2). NetWatch la propone para el campo "Version" de la ficha.
+    $osVersion = ""
+    try {
+        $oi2 = Get-WmiObject Win32_OperatingSystem
+        $numVersion = [string]$oi2.Version
+        if ($numVersion.StartsWith("10.")) {
+            $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction Stop
+            if ($cv.DisplayVersion) { $osVersion = [string]$cv.DisplayVersion }
+            elseif ($cv.ReleaseId) { $osVersion = [string]$cv.ReleaseId }
+        } else {
+            $spMayor = 0
+            try { $spMayor = [int]$oi2.ServicePackMajorVersion } catch {}
+            if ($spMayor -gt 0) { $osVersion = "SP" + [string]$spMayor } else { $osVersion = "sin SP" }
+            $arqOs = [string]$oi2.OSArchitecture
+            if ($arqOs -like "64*") { $osVersion = $osVersion + " 64 bits" }
+            elseif ($arqOs -like "32*") { $osVersion = $osVersion + " 32 bits" }
+        }
+    } catch {}
+    $inv["os_version"] = (Limpiar-ValorInv $osVersion)
+
+    $marca = ""; $modelo = ""; $amigable = ""
+    try {
+        $cs = Get-WmiObject Win32_ComputerSystem
+        $marca = Limpiar-ValorInv $cs.Manufacturer
+        $modelo = Limpiar-ValorInv $cs.Model
+        if ($cs.SystemFamily) { $amigable = Limpiar-ValorInv $cs.SystemFamily }
+        if (-not $amigable) {
+            try { $amigable = Limpiar-ValorInv (Get-WmiObject Win32_ComputerSystemProduct).Version } catch {}
+        }
+    } catch {}
+    if ($amigable -and $amigable -ne $modelo) { $modelo = "$modelo ($amigable)" }
+    $inv["brand"] = $marca
+    $inv["model"] = $modelo
+
+    $serie = ""
+    try { $serie = Limpiar-ValorInv (Get-WmiObject Win32_Bios).SerialNumber } catch {}
+    if (-not $serie) {
+        try { $serie = Limpiar-ValorInv (Get-WmiObject Win32_SystemEnclosure).SerialNumber } catch {}
+    }
+    $inv["serial_number"] = $serie
+
+    $cpu = ""
+    try { $cpu = Limpiar-ValorInv (Get-WmiObject Win32_Processor | Select-Object -First 1).Name } catch {}
+    $inv["cpu"] = $cpu
+
+    $ram = ""
+    try {
+        $gb = [Math]::Round((Get-WmiObject Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+        $ram = "$gb GB"
+    } catch {}
+    $inv["ram"] = $ram
+
+    $disco = ""
+    try {
+        $bytes = 0
+        foreach ($d in (Get-WmiObject Win32_LogicalDisk | Where-Object { $_.DriveType -eq 3 })) { $bytes += $d.Size }
+        $disco = "$([Math]::Round($bytes / 1GB)) GB"
+    } catch {}
+    $inv["storage"] = $disco
+
+    $gpu = ""
+    try { $gpu = Limpiar-ValorInv (Get-WmiObject Win32_VideoController | Select-Object -First 1).Name } catch {}
+    $inv["gpu"] = $gpu
+
+    $placa = ""
+    try { $placa = Limpiar-ValorInv (Get-WmiObject Win32_BaseBoard).Product } catch {}
+    $inv["motherboard"] = $placa
+
+    $av = ""
+    try {
+        $p = Get-WmiObject -Namespace "root\SecurityCenter2" -Class "AntiVirusProduct" -ErrorAction SilentlyContinue
+        if (-not $p) { $p = Get-WmiObject -Namespace "root\SecurityCenter" -Class "AntiVirusProduct" -ErrorAction SilentlyContinue }
+        if ($p) { $av = Limpiar-ValorInv (($p | ForEach-Object { $_.displayName }) -join ", ") }
+        else { $av = "Windows Defender" }
+    } catch { $av = "Windows Defender" }
+    $inv["antivirus"] = $av
+
+    $office = ""
+    try {
+        $claves = @("HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+                    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*")
+        $apps = Get-ItemProperty $claves -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like "*Microsoft Office*" -or $_.DisplayName -like "*Microsoft 365*" -or
+                           $_.DisplayName -like "*Office 365*" -or $_.DisplayName -like "*Office LTSC*" } |
+            Select-Object -ExpandProperty DisplayName
+        if ($apps) { $office = Limpiar-ValorInv ($apps | Sort-Object { $_.Length } -Descending | Select-Object -First 1) }
+    } catch {}
+    $inv["office"] = $office
+
+    return $inv
+}
+
+$RutaInvEstado = Join-Path $CarpetaScript "agente_inventario_estado.txt"
+$RutaInvIntento = Join-Path $CarpetaScript "agente_inventario_intento.txt"
+$firmaActual = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd") + "|" + $arranqueEn + "|v" + $AgenteVersion
+$firmaPrevia = ""
+try { if (Test-Path $RutaInvEstado) { $firmaPrevia = ([System.IO.File]::ReadAllText($RutaInvEstado)).Trim() } } catch {}
+
+# Si un intento fallo (ej. reglas de Firebase sin permiso), no se reintenta
+# cada minuto: se espera 30 min para no gastar WMI/red de la PC en vano.
+$esperarReintento = $false
+try {
+    if (Test-Path $RutaInvIntento) {
+        if (((Get-Date) - (Get-Item $RutaInvIntento).LastWriteTime).TotalMinutes -lt 30) { $esperarReintento = $true }
+    }
+} catch {}
+
+if (($firmaActual -ne $firmaPrevia) -and (-not $esperarReintento)) {
+    try {
+        [System.IO.File]::WriteAllText($RutaInvIntento, $firmaActual)
+        $inv = Obtener-InventarioLocal
+        $inv["ips"] = $ipsLocales
+        $inv["reportado_en"] = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        $inv["reportado_en_srv"] = @{ ".sv" = "timestamp" }
+        $inv["agente_version"] = $AgenteVersion
+        $claveInv = ($env:COMPUTERNAME.ToUpper()) -replace '[^A-Z0-9_-]', '_'
+        $urlInv = "$databaseURL/inventario_agentes/$claveInv.json?auth=$idToken"
+        # PUT: reemplaza el inventario anterior de ESTA PC por el actual.
+        Llamar-Http -Url $urlInv -Metodo "PUT" -Cuerpo ($inv | ConvertTo-Json2) | Out-Null
+        [System.IO.File]::WriteAllText($RutaInvEstado, $firmaActual)
+        Escribir-Log "Inventario enviado para $env:COMPUTERNAME (RAM $($inv['ram']), serie $($inv['serial_number']))."
+    } catch {
+        Escribir-Log "ERROR enviando inventario: $($_.Exception.Message)"
     }
 }
 

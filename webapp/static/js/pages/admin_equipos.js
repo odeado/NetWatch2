@@ -144,6 +144,23 @@ function netwatchTiempoRelativoAgente(iso) {
 // directamente "no instalado" (si lo estuvo, solo que no ha avisado hace rato).
 const NETWATCH_AGENTE_UMBRAL_RECIENTE_SEG = 10 * 60;
 
+// "Al dia" = esa version o una superior (1.5.0 cuenta como al dia si lo pedido es 1.4.0).
+function netwatchVersionAlDia(version, minima) {
+  const a = String(version || '').split('.').map(Number);
+  const b = String(minima || '').split('.').map(Number);
+  if (!version || a.some(isNaN)) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0, y = b[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return true;
+}
+
+function netwatchVersionActual() {
+  const t = document.getElementById('tabla-equipos');
+  return t ? (t.dataset.agenteActual || '') : '';
+}
+
 function netwatchPintarAgentes() {
   document.querySelectorAll('.agente-cell').forEach(function (td) {
     const visto = td.dataset.visto;
@@ -159,8 +176,14 @@ function netwatchPintarAgentes() {
     // ambos calculos usan la misma base no-negativa.
     const segundos = Math.max(0, (Date.now() - new Date(visto).getTime()) / 1000);
     const reciente = segundos < NETWATCH_AGENTE_UMBRAL_RECIENTE_SEG;
+    const version = td.dataset.version || '';
+    const actual = netwatchVersionActual();
+    const esNuevo = netwatchVersionAlDia(version, actual);
+    const etiquetaVersion = esNuevo
+      ? '<br><span class="muted small">v' + version + '</span>'
+      : '<br><span class="small" style="color:#f59e0b" title="Agente anterior: no reporta inventario. Actualizar netwatch_agente.ps1">' + (version ? 'v' + version : 'version antigua') + ' &middot; actualizar</span>';
     td.innerHTML = '<span class="tag ' + (reciente ? 'tag-confirmado' : 'tag-pendiente') + '" title="Ultimo aviso: ' + visto + '">'
-      + '<span class="dot ' + (reciente ? 'dot-on' : 'dot-off') + '"></span> Si' + (relativo ? ' (' + relativo + ')' : '') + '</span>';
+      + '<span class="dot ' + (reciente ? 'dot-on' : 'dot-off') + '"></span> Si' + (relativo ? ' (' + relativo + ')' : '') + '</span>' + etiquetaVersion;
   });
 }
 netwatchPintarAgentes();
@@ -237,7 +260,50 @@ function netwatchOrdenarPorRam() {
   if (th) th.innerHTML = 'RAM ' + (netwatchOrdenRamAsc ? '&#8593;' : '&#8595;');
 }
 
+let netwatchOrdenAgenteAsc = false; // primer click: los que avisaron mas recientemente primero
+
+// Ordena por ultimo aviso del agente; los que nunca avisaron (sin agente)
+// quedan siempre al final. Mueve cada fila junto a su panel "Editar".
+function netwatchOrdenarPorAgente() {
+  const tbody = document.querySelector('#tabla-equipos tbody');
+  if (!tbody) return;
+  const filas = Array.from(tbody.children).filter(function (tr) {
+    return tr.tagName === 'TR' && !tr.classList.contains('acordeon-panel');
+  });
+  const pares = filas.map(function (fila) {
+    const panel = (fila.nextElementSibling && fila.nextElementSibling.classList.contains('acordeon-panel'))
+      ? fila.nextElementSibling : null;
+    const td = fila.querySelector('.agente-cell');
+    const t = td && td.dataset.visto ? new Date(td.dataset.visto).getTime() : NaN;
+    return { fila, panel, valor: isNaN(t) ? null : t };
+  });
+  netwatchOrdenAgenteAsc = !netwatchOrdenAgenteAsc;
+  pares.sort(function (a, b) {
+    if (a.valor === null && b.valor === null) return 0;
+    if (a.valor === null) return 1;
+    if (b.valor === null) return -1;
+    return netwatchOrdenAgenteAsc ? a.valor - b.valor : b.valor - a.valor;
+  });
+  pares.forEach(function (p) {
+    tbody.appendChild(p.fila);
+    if (p.panel) tbody.appendChild(p.panel);
+  });
+  const th = document.getElementById('th-agente');
+  if (th) th.innerHTML = 'Agente ' + (netwatchOrdenAgenteAsc ? '&#8593;' : '&#8595;');
+}
+
 let netwatchCategoriaActiva = '';
+let netwatchAgenteActivo = '';  // '', 'con', 'activo', 'inactivo', 'sin'
+
+// Estado del agente de una fila: 'sin' (nunca aviso), 'activo' (aviso hace
+// menos de 10 min) o 'inactivo' (tiene agente pero no avisa hace rato).
+function netwatchEstadoAgenteFila(tr) {
+  const td = tr.querySelector('.agente-cell');
+  const visto = td ? td.dataset.visto : '';
+  if (!visto) return 'sin';
+  const seg = Math.max(0, (Date.now() - new Date(visto).getTime()) / 1000);
+  return seg < NETWATCH_AGENTE_UMBRAL_RECIENTE_SEG ? 'activo' : 'inactivo';
+}
 let netwatchMostrarDescartados = false;  // Por defecto no mostrar descartados
 
 // Aplica a la vez el texto del buscador Y la pestana de categoria activa --
@@ -273,7 +339,17 @@ function netwatchAplicarFiltrosEquipos() {
       const texto = tr.dataset.buscar || '';
       noEsDescartado = !texto.includes('descartado');
     }
-    const visible = coincideTexto && coincideCategoria && noEsDescartado;
+    let coincideAgente = true;
+    if (netwatchAgenteActivo) {
+      const est = netwatchEstadoAgenteFila(tr);
+      if (netwatchAgenteActivo === 'con') coincideAgente = est !== 'sin';
+      else if (netwatchAgenteActivo === 'nuevo' || netwatchAgenteActivo === 'antiguo') {
+        const celda = tr.querySelector('.agente-cell');
+        const nuevo = est !== 'sin' && celda && netwatchVersionAlDia(celda.dataset.version, netwatchVersionActual());
+        coincideAgente = netwatchAgenteActivo === 'nuevo' ? nuevo : (est !== 'sin' && !nuevo);
+      } else coincideAgente = est === netwatchAgenteActivo;
+    }
+    const visible = coincideTexto && coincideCategoria && noEsDescartado && coincideAgente;
     tr.style.display = visible ? '' : 'none';
     if (visible) visibles++;
   });
@@ -302,6 +378,17 @@ function netwatchFiltrarCategoria(btn) {
   netwatchAplicarFiltrosEquipos();
 }
 
+const NETWATCH_FILTRO_AGENTE_KEY = 'netwatchEquiposFiltroAgente';
+
+function netwatchFiltrarAgente(btn) {
+  netwatchAgenteActivo = btn.dataset.agente;
+  localStorage.setItem(NETWATCH_FILTRO_AGENTE_KEY, netwatchAgenteActivo);
+  document.querySelectorAll('#agente-tabs .categoria-tab').forEach(function (b) {
+    b.classList.toggle('activa', b === btn);
+  });
+  netwatchAplicarFiltrosEquipos();
+}
+
 // Guarda donde estabas parado justo antes de que "Guardar Cambios" recargue la pagina.
 document.querySelectorAll('.acordeon-form').forEach(function (form) {
   form.addEventListener('submit', function () {
@@ -321,6 +408,13 @@ document.querySelectorAll('.acordeon-form').forEach(function (form) {
     netwatchCategoriaActiva = categoriaGuardada;
     document.querySelectorAll('#categoria-tabs .categoria-tab').forEach(function (b) {
       b.classList.toggle('activa', b.dataset.categoria === categoriaGuardada);
+    });
+  }
+  const agenteGuardado = localStorage.getItem(NETWATCH_FILTRO_AGENTE_KEY);
+  if (agenteGuardado !== null) {
+    netwatchAgenteActivo = agenteGuardado;
+    document.querySelectorAll('#agente-tabs .categoria-tab').forEach(function (b) {
+      b.classList.toggle('activa', b.dataset.agente === agenteGuardado);
     });
   }
   netwatchAplicarFiltrosEquipos();
@@ -353,14 +447,14 @@ function netwatchActualizarEstadoVivo() {
         const info = datos[id];
 
         const celdaRed = fila.querySelector('.estado-red-cell');
-        if (celdaRed && info.origen !== 'manual') {
+        if (celdaRed && celdaRed.dataset.sinMonitoreo !== '1') {
           celdaRed.innerHTML = info.sin_datos ? '<span class="tag">Sin información reciente</span>' : '<span class="tag ' + (info.en_linea ? 'tag-confirmado' : 'tag-descartado') + '">'
             + '<span class="dot ' + (info.en_linea ? 'dot-on' : 'dot-off') + '"></span> '
             + (info.en_linea ? 'Online' : 'Offline') + '</span>';
         }
 
         const celdaAgente = fila.querySelector('.agente-cell');
-        if (celdaAgente) celdaAgente.dataset.visto = info.agente_visto_en || '';
+        if (celdaAgente) { celdaAgente.dataset.visto = info.agente_visto_en || ''; celdaAgente.dataset.version = info.agente_version || ''; }
       });
       netwatchPintarAgentes();
     })
@@ -420,6 +514,17 @@ function netwatchAbrirConfirmarApagado(accion) {
 
   document.getElementById('confirmar-apagado-btn').onclick = netwatchIniciarApagadoMasivo;
   document.getElementById('modal-confirmar-apagado').classList.add('modal-open');
+}
+
+function netwatchEncenderSeleccionados() {
+  const ids = Array.prototype.map.call(
+    document.querySelectorAll('.equipo-check:checked'), function (cb) { return cb.value; });
+  if (ids.length === 0) return;
+  if (!confirm('Encender ' + ids.length + ' equipo(s) por Wake-on-LAN? Cada uno necesita otra PC encendida con el agente 1.5.0 en su misma red, y la MAC en su ficha.')) return;
+  const caja = document.getElementById('encender-resumen');
+  caja.style.display = 'block';
+  caja.textContent = 'Enviando la orden...';
+  netwatchEncenderEquipos(ids, function (lineas) { caja.textContent = lineas.join('\n'); });
 }
 
 function netwatchCerrarConfirmarApagado() {

@@ -158,7 +158,7 @@ CAMPOS_EQUIPO = [
     "fecha_adquisicion", "garantia_hasta", "responsable", "correo_responsable",
     "sucursal", "ciudad", "departamento", "cpu", "ram", "almacenamiento",
     "gpu", "placa_madre", "estado_ciclo_vida", "critico", "gestionado",
-    "notas", "os", "office", "antivirus", "puerto",
+    "notas", "os", "os_version", "office", "antivirus", "puerto",
 ]
 # Campo especial (no es columna de equipos): el nombre del switch/router al
 # que esta conectado, para resolverlo a dispositivo_id via el catalogo de
@@ -461,10 +461,10 @@ def _sincronizar_equipos(cfg, id_token, conn, remotos, locales, on_progreso=None
                 """INSERT INTO equipos (ip, hostname, mac, marca, modelo, numero_serie,
                        fecha_adquisicion, garantia_hasta, responsable, correo_responsable,
                        sucursal, ciudad, departamento, cpu, ram, almacenamiento, gpu,
-                       placa_madre, estado_ciclo_vida, critico, gestionado, notas, os,
+                       placa_madre, estado_ciclo_vida, critico, gestionado, notas, os, os_version,
                        office, antivirus, puerto, dispositivo_id, origen, primera_deteccion,
                        firebase_id, actualizado_en)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (ip_probar, campos.get("hostname"), campos_ins.get("mac"), campos_ins.get("marca"),
                  campos_ins.get("modelo"), campos_ins.get("numero_serie"), campos_ins.get("fecha_adquisicion"),
                  campos_ins.get("garantia_hasta"), campos_ins.get("responsable"), campos_ins.get("correo_responsable"),
@@ -472,7 +472,7 @@ def _sincronizar_equipos(cfg, id_token, conn, remotos, locales, on_progreso=None
                  campos_ins.get("cpu"), campos_ins.get("ram"), campos_ins.get("almacenamiento"),
                  campos_ins.get("gpu"), campos_ins.get("placa_madre"),
                  campos_ins.get("estado_ciclo_vida") or "activo", 1 if campos_ins.get("critico") else 0,
-                 1 if campos_ins.get("gestionado") else 0, campos_ins.get("notas"), campos_ins.get("os"),
+                 1 if campos_ins.get("gestionado") else 0, campos_ins.get("notas"), campos_ins.get("os"), campos_ins.get("os_version"),
                  campos_ins.get("office"), campos_ins.get("antivirus"), campos_ins.get("puerto"),
                  dispositivo_id, "manual", now, fb_id, marca_ts),
             )
@@ -652,6 +652,20 @@ def leer_agentes_estado():
     return {v["ip"]: v for v in data.values() if isinstance(v, dict) and v.get("ip")}
 
 
+def leer_inventario_agentes():
+    """Lee el nodo 'inventario_agentes' (lo que cada PC con el agente >= 1.2.0
+    reporta por WMI). Devuelve (datos, error): datos es {clave: reporte} y error
+    es None o un texto corto para mostrar en pantalla. Nunca lanza excepcion."""
+    try:
+        cfg = _cargar_config()
+        id_token = _obtener_id_token(cfg)
+        return _leer_nodo(cfg, "inventario_agentes", id_token), None
+    except FirebaseConfigError:
+        return {}, "Firebase no esta configurado"
+    except Exception as exc:  # red caida, permiso denegado en las reglas, etc.
+        return {}, str(exc)[:200]
+
+
 def leer_comandos_pendientes():
     """Lee el nodo 'comandos_equipo' completo (claves ya saneadas, ej.
     172_30_100_55). El agente BORRA su propia orden justo despues de
@@ -670,7 +684,7 @@ def leer_comandos_pendientes():
     return data or {}
 
 
-def encolar_comando_equipo(ip, accion, aviso_segundos=60, mensaje=None, orden_id=None, caduca_seg=600, forzar=True):
+def encolar_comando_equipo(ip, accion, aviso_segundos=60, mensaje=None, orden_id=None, caduca_seg=600, forzar=True, extra=None):
     """Deja una orden de apagado/reinicio pendiente en Firebase para que el
     agente que corre en la propia PC (tarea programada via GPO, ver
     scripts/netwatch_agente.ps1) la recoja la proxima vez que consulte --
@@ -685,7 +699,7 @@ def encolar_comando_equipo(ip, accion, aviso_segundos=60, mensaje=None, orden_id
         cfg = _cargar_config()
         id_token = _obtener_id_token(cfg)
         url = f"{cfg['databaseURL']}/comandos_equipo/{_clave_ip(ip)}.json?auth={id_token}"
-        _http_json(url, method="PUT", body={
+        cuerpo = {
             "ip": ip,
             "accion": accion,
             "aviso_segundos": aviso_segundos,
@@ -705,10 +719,24 @@ def encolar_comando_equipo(ip, accion, aviso_segundos=60, mensaje=None, orden_id
             # vez de ejecutarla (PC que estaba apagada al encolar).
             "id": orden_id or uuid.uuid4().hex[:12],
             "caduca_seg": caduca_seg,
-        })
+        }
+        if extra:  # datos propios de la orden (ej. nombre_nuevo en "renombrar")
+            cuerpo.update(extra)
+        _http_json(url, method="PUT", body=cuerpo)
     except FirebaseConfigError as e:
         return False, str(e)
     return True, None
+
+
+def leer_comando_equipo(ip):
+    """Orden pendiente de esa IP (dict) o None si no hay. Lanza FirebaseConfigError
+    si no se pudo leer."""
+    if not _ip_valida(ip):
+        return None
+    cfg = _cargar_config()
+    id_token = _obtener_id_token(cfg)
+    data = _http_json(f"{cfg['databaseURL']}/comandos_equipo/{_clave_ip(ip)}.json?auth={id_token}")
+    return data if isinstance(data, dict) else None
 
 
 def cancelar_comando_equipo(ip):

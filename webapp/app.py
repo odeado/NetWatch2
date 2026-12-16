@@ -28,12 +28,14 @@ from flask import Flask, Response, jsonify, make_response, redirect, render_temp
 
 import db
 import firebase_sync
+import latido
 from netwatch_puerto import leer_puerto
 from notificaciones import agrupar_eventos
 from services import equipos as equipos_service
 from blueprints.admin import bp as admin_bp
 from blueprints.disponibilidad import bp as disponibilidad_bp
 from blueprints.export import bp as export_bp
+from blueprints.monitor import bp as monitor_bp
 from blueprints.tickets import bp as tickets_bp
 from blueprints.topologia import bp as topologia_bp
 
@@ -64,6 +66,7 @@ db.init_db()
 app.register_blueprint(admin_bp)
 app.register_blueprint(disponibilidad_bp)
 app.register_blueprint(export_bp)
+app.register_blueprint(monitor_bp)
 app.register_blueprint(tickets_bp)
 app.register_blueprint(topologia_bp)
 
@@ -133,7 +136,7 @@ def _build_estado_payload(estado_filtro=None, eventos_limit=30, eventos_despues=
     """Arma el paquete de datos (equipos + resumen + eventos recientes) que
     usan tanto la carga inicial de / como el polling en vivo de /api/estado,
     para que ambos queden siempre en sincronia con una sola fuente de verdad."""
-    equipos = [_row_with_ports(e) for e in db.list_equipos(estado_filtro)]
+    equipos = latido.aplicar([_row_with_ports(e) for e in db.list_equipos(estado_filtro)])
     ticket_counts = db.get_open_ticket_counts()
     dispositivos_por_id = {d["id"]: d["nombre"] for d in db.list_dispositivos()}
     for e in equipos:
@@ -143,7 +146,7 @@ def _build_estado_payload(estado_filtro=None, eventos_limit=30, eventos_despues=
         e["ubicacion"] = " / ".join(ubicacion_partes) if ubicacion_partes else None
         e["dispositivo_nombre"] = dispositivos_por_id.get(e.get("dispositivo_id"))
 
-    todos = db.list_equipos()
+    todos = latido.aplicar(db.list_equipos())
     activos = [e for e in todos if e['estado_deteccion'] != 'descartado']
     summary = {
         "total": len(activos),
@@ -227,6 +230,13 @@ def api_monitor_log():
 @app.route("/equipos/nuevo", methods=["POST"])
 def crear_equipo_manual():
     ip = request.form.get("ip", "").strip()
+    if equipos_service.es_ip_dinamica(ip):
+        # Notebook sin IP fija: identificador propio (hostname) en vez de la
+        # palabra "Dinamica", que es unica en la base de datos.
+        host = request.form.get("hostname", "").strip()
+        ip = host if host and not db.get_equipo_by_ip(host) else ""
+        if not ip:
+            return redirect(url_for("admin.admin_equipos", error="ip_requerida"))
     if not ip:
         return redirect(url_for("admin.admin_equipos", error="ip_requerida"))
     if db.get_equipo_by_ip(ip):
@@ -543,6 +553,14 @@ def movil_service_worker():
     return resp
 
 
+@app.context_processor
+def _inyectar_cambios_inventario():
+    try:
+        return {"cambios_inventario_pendientes": db.contar_cambios_pendientes()}
+    except Exception:
+        return {"cambios_inventario_pendientes": 0}
+
+
 @app.route("/movil/icons/<path:filename>")
 def movil_icons(filename):
     return send_from_directory(BASE_DIR / "static" / "movil" / "icons", filename)
@@ -556,6 +574,11 @@ if __name__ == "__main__":
     # (visto en la practica el 2026-07-14). Al desactivar el reloader queda
     # un solo proceso, que se cierra de verdad con Stop-Process.
     puerto = leer_puerto()
+    try:
+        from services import inventario_agentes as _inv_agentes
+        _inv_agentes.iniciar_en_segundo_plano()
+    except Exception as e:  # el inventario automatico es opcional
+        print(f"[NetWatch] Revision automatica de inventario no iniciada: {e}", flush=True)
     try:
         app.run(host="0.0.0.0", port=puerto, debug=True, threaded=True, use_reloader=False)
     except OSError as e:

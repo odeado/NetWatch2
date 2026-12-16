@@ -18,6 +18,17 @@ import uuid
 import db
 import firebase_sync
 
+# Version actual del agente (agente_apagado/netwatch_agente.ps1, $AgenteVersion).
+# Subirla aqui cuando se publique una nueva para que el panel marque las PCs desactualizadas.
+AGENTE_VERSION_ACTUAL = "1.4.0"  # version minima "al dia": esa o una superior cuenta como agente nuevo
+
+
+def _version_tupla(v):
+    try:
+        return tuple(int(x) for x in str(v or "").split("."))
+    except ValueError:
+        return ()
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = BASE_DIR / "static" / "uploads"
 ALLOWED_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".jfif", ".gif", ".webp", ".bmp", ".avif"}
@@ -59,6 +70,26 @@ def guardar_foto_equipo(request):
         return url, True
 
     return None, False
+
+
+
+def es_ip_dinamica(valor):
+    """True si el usuario escribio la palabra "Dinamica" (sin importar
+    mayusculas/tildes) en el campo IP / identificador."""
+    limpio = (valor or "").strip().lower().replace("á", "a")
+    return limpio == "dinamica"
+
+
+def identificador_dinamico(equipo_id, hostname):
+    """Identificador unico para un equipo sin IP fija: su hostname, o
+    "dinamica-<id>" si no tiene hostname o ese nombre ya lo usa otro equipo.
+    Mismo patron que usa el importador (hostname como identificador)."""
+    base = (hostname or "").strip()
+    if base:
+        existente = db.get_equipo_by_ip(base)
+        if not existente or existente == equipo_id:
+            return base
+    return f"dinamica-{equipo_id}"
 
 
 def actualizar_ficha(equipo_id, request):
@@ -110,6 +141,12 @@ def actualizar_ficha(equipo_id, request):
     ip_error = None
     ip_conflicto_id = None
     nueva_ip = request.form.get("ip", "").strip()
+    if es_ip_dinamica(nueva_ip):
+        # Notebook sin IP fija: se escribe "Dinamica" en vez de una IP. Como
+        # equipos.ip es UNIQUE, se le arma un identificador propio (su
+        # hostname) para que haya tantos equipos dinamicos como se quiera.
+        nueva_ip = identificador_dinamico(
+            equipo_id, request.form.get("hostname") or equipo_actual["hostname"])
     if not nueva_ip:
         ip_error = "ip_requerida"
     elif nueva_ip != equipo_actual["ip"]:
@@ -204,6 +241,10 @@ def armar_vista_admin_equipos(request):
     que llegan por query string tras un redirect. Devuelve un dict listo
     para pasarle a render_template como **contexto -- no escribe nada en la
     base, solo lee y arma la vista."""
+    # Inventario que reportan los agentes: se sincroniza (maximo cada 2 min) y
+    # los cambios detectados quedan pendientes de aprobacion del tecnico.
+    from services import inventario_agentes
+    sync_inventario = inventario_agentes.sincronizar()
     equipos = [_row_with_ports_admin(e) for e in db.list_equipos()]
     ticket_counts = db.get_open_ticket_counts()
     # Tickets de soporte inline en el acordeon de cada equipo (Andres lo pidio
@@ -227,7 +268,14 @@ def armar_vista_admin_equipos(request):
         e["ubicacion"] = " / ".join(ubicacion_partes) if ubicacion_partes else None
         info = agentes_estado.get(e.get("ip"))
         e["agente_visto_en"] = info.get("visto_en") if info else None
+        e["agente_version"] = (info.get("agente_version") or "") if info else ""
     equipos.sort(key=_ip_orden_key)
+    con_agente = [e for e in equipos if e.get("agente_visto_en")]
+    agentes_resumen = {
+        "con_agente": len(con_agente),
+        "nuevos": sum(1 for e in con_agente if _version_tupla(e["agente_version"]) >= _version_tupla(AGENTE_VERSION_ACTUAL)),
+    }
+    agentes_resumen["antiguos"] = agentes_resumen["con_agente"] - agentes_resumen["nuevos"]
 
     scan_files = [f.name for f in db.list_scan_files(RESULTS_DIR)]
     usuarios = db.list_usuarios(solo_activos=True)
@@ -252,6 +300,8 @@ def armar_vista_admin_equipos(request):
             "sin_cambios": int(request.args.get("sin_cambios", 0)),
             "omitidos": int(request.args.get("omitidos", 0)),
             "total": int(request.args.get("total", 0)),
+            "simulado": request.args.get("simulado") == "1",
+            "sobrescrito": request.args.get("sobrescrito") == "1",
         }
 
     resumen_apagado = None
@@ -288,6 +338,8 @@ def armar_vista_admin_equipos(request):
 
     return dict(
         equipos=equipos,
+        agentes_resumen=agentes_resumen,
+        agente_version_actual=AGENTE_VERSION_ACTUAL,
         scan_files=scan_files,
         usuarios=usuarios,
         usuarios_perfil=usuarios_perfil,
@@ -298,6 +350,12 @@ def armar_vista_admin_equipos(request):
         ip_nueva=request.args.get("ip_nueva"),
         tickets_por_equipo=tickets_por_equipo,
         resumen_importacion=resumen_importacion,
+        cambios_inventario=db.listar_cambios_pendientes(),
+        cambios_recientes=db.listar_cambios_recientes(),
+        agentes_sin_asociar=db.listar_agentes_sin_asociar(),
+        agentes_inventario=db.listar_agentes_inventario(),
+        inventario_error=sync_inventario["error"],
+        cambios_resueltos=request.args.get("cambios_ok", type=int),
         resumen_apagado=resumen_apagado,
         active_tab="equipos",
         hoy=datetime.now().strftime("%Y-%m-%d"),

@@ -21,7 +21,7 @@ FICHA_FIELDS = [
     "responsable", "correo_responsable", "sucursal", "ciudad", "departamento",
     "cpu", "ram", "almacenamiento", "gpu", "placa_madre",
     "estado_ciclo_vida", "notas", "puerto",
-    "os", "office", "antivirus",
+    "os", "os_version", "office", "antivirus",
     "categoria",
 ]
 
@@ -384,7 +384,7 @@ def get_equipo_by_ip(ip):
 # vacios, para no pisar nunca un dato administrativo ya cargado.
 _CAMPOS_TECNICOS_FUSION = [
     "hostname", "mac", "open_ports", "confidence_score", "confidence_label",
-    "estado_deteccion", "en_linea", "os", "office", "antivirus",
+    "estado_deteccion", "en_linea", "os", "os_version", "office", "antivirus",
     "metodo_deteccion", "subred",
 ]
 

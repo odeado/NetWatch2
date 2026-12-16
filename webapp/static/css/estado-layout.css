@@ -28,10 +28,12 @@
 .evento-offline { border-left-color: var(--red); }
 .evento-online { border-left-color: var(--green); }
 .evento-nuevo { border-left-color: var(--blue); }
+.evento-reinicio { border-left-color: #f59e0b; }
 .evento-tipo { font-weight: 600; }
 .evento-offline .evento-tipo { color: var(--red); }
 .evento-online .evento-tipo { color: var(--green); }
 .evento-nuevo .evento-tipo { color: var(--blue); }
+.evento-reinicio .evento-tipo { color: #f59e0b; }
 .evento-detalle { color: var(--text); }
 .evento-ts { color: var(--muted); font-size: 11px; }
 .evento-clickeable { cursor: pointer; transition: opacity 0.15s; }

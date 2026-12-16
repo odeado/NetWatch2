@@ -29,7 +29,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "webapp"))
 
 import scanner  # noqa: E402  (scanner.py del mismo folder)
 import db       # noqa: E402  (db.py de ../webapp)
-import whatsapp_alertas  # noqa: E402  (mismo folder)
 import firebase_sync  # noqa: E402  (de ../webapp, para leer sitios remotos sin VPN)
 
 # Subredes donde el PC central esta FISICAMENTE (misma LAN que el servidor,
@@ -218,17 +217,6 @@ def _sincronizar_sitios_remotos(config, max_workers=None):
                 db.marcar_subred_sin_datos(sitio["cidr"])
 
 
-def _revisar_alertas_criticos(config):
-    """Equipos marcados como 'critico' que llevan offline mas del umbral
-    configurado y todavia no tienen el aviso mandado para esta caida."""
-    umbral = config.get("alertas", {}).get("umbral_offline_min", 15)
-    pendientes = db.equipos_criticos_pendientes_alerta(umbral_minutos=umbral)
-    for equipo in pendientes:
-        enviado = whatsapp_alertas.enviar_alerta_equipo_offline(equipo, config, log=log)
-        if enviado:
-            db.marcar_alerta_offline_enviada(equipo["id"])
-
-
 def main():
     parser = argparse.ArgumentParser(description="Win NetWatch RMM - Monitor continuo")
     group = parser.add_mutually_exclusive_group(required=False)
@@ -264,7 +252,6 @@ def main():
         for fase, accion in (
             ('escaneo local', lambda: run_once(subnets, config, max_workers)),
             ('sitios remotos', lambda: _sincronizar_sitios_remotos(config, max_workers)),
-            ('alertas', lambda: _revisar_alertas_criticos(config)),
         ):
             try:
                 accion()

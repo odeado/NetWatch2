@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/panel-lateral-index.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/netwatch-theme.css', v='20261014') }}">
-<script src="{{ url_for('static', filename='formato_campos.js', v='20261014') }}"></script>
+<script src="{{ url_for('static', filename='formato_campos.js', v='20261216') }}"></script>
 </head>
 <body class="nw-inventario" data-icon-sprite="{{ url_for('static', filename='icons.svg') }}">
 {% import '_ui.html' as ui %}
@@ -34,6 +34,7 @@
       </div>
     </div>
     <div class="nav-links">
+      <a href="{{ url_for('monitor.monitor') }}" class="tickets-nav-link">Inicio monitor</a>
       <a href="{{ url_for('disponibilidad.disponibilidad') }}" class="tickets-nav-link">Disponibilidad</a>
       <a href="{{ url_for('admin.admin') }}" class="tickets-nav-link">Administracion</a>
       <a href="{{ url_for('tickets.tickets') }}" class="tickets-nav-link">
@@ -133,7 +134,7 @@
 <script id="netwatch-eventos-data" type="application/json">{{ eventos | tojson }}</script>
 <script id="netwatch-subredes-data" type="application/json">{{ subredes | tojson }}</script>
 <script id="netwatch-cidr-sitio-data" type="application/json">{{ cidr_por_sitio | tojson }}</script>
-<script src="{{ url_for('static', filename='js/pages/inventario.js', v='20261015') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/inventario.js', v='20261203') }}"></script>
 
 </body>
 </html>

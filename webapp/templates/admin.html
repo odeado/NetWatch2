@@ -36,7 +36,7 @@
 
 <nav class="admin-tabs">
   <a href="{{ url_for('admin.admin') }}" class="{{ 'active' if active_tab == 'empleados' else '' }}">Gestion de Empleados</a>
-  <a href="{{ url_for('admin.admin_equipos') }}" class="{{ 'active' if active_tab == 'equipos' else '' }}">Inventario de Equipos</a>
+  <a href="{{ url_for('admin.admin_equipos') }}" class="{{ 'active' if active_tab == 'equipos' else '' }}">Inventario de Equipos{% if cambios_inventario_pendientes %} <span class="badge-cambios" title="Cambios de inventario por revisar">{{ cambios_inventario_pendientes }}</span>{% endif %}</a>
   <a href="{{ url_for('admin.admin_parametros') }}" class="{{ 'active' if active_tab == 'parametros' else '' }}">Parametros y Red</a>
   <a href="{{ url_for('topologia.topologia') }}" class="{{ 'active' if active_tab == 'infraestructura' else '' }}">Infraestructura (Switches/Monitores)</a>
 </nav>

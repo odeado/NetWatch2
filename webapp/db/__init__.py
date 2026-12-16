@@ -35,6 +35,7 @@ from . import _core  # noqa: F401  (submodulo expuesto para tests/monkeypatching
 from .monitoreo import instante, estado_agente, registrar_revision, list_agentes_escaneo, marcar_subred_sin_datos, aplicar_escaneo_remoto
 from .coincidencias import list_coincidencias_equipo, ignorar_coincidencia
 from ._core import DB_PATH, get_connection, init_db  # noqa: F401
+from .reinicios import detectar_reinicios  # noqa: F401
 
 from .equipos import (  # noqa: F401
     CATEGORIAS_DISPOSITIVO_RED, CATEGORIAS_EQUIPO, FICHA_FIELDS,
@@ -44,6 +45,11 @@ from .equipos import (  # noqa: F401
     list_equipos_agrupados_por_responsable, list_equipos_basico, list_equipos_estado_vivo, list_equipos_export, list_equipos_por_dispositivo,
     list_equipos_por_responsable, list_scan_files, migrate_legacy_confirmations,
     set_critico, set_responsable_equipo, update_estado, update_ficha,
+)
+
+from .inventario_agentes import (  # noqa: F401
+    contar_cambios_pendientes, listar_agentes_inventario, listar_agentes_sin_asociar, listar_cambios_pendientes,
+    listar_cambios_recientes, procesar_reportes, resolver_cambios,
 )
 
 from .usuarios import (  # noqa: F401
