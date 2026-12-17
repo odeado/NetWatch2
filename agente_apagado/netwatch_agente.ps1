@@ -64,7 +64,9 @@ $RutaUltimaOrden = Join-Path $CarpetaScript "agente_ultima_orden.txt"
 #   "SP1 64 bits"; Windows 10/11: 22H2, etc.) y se reenvia al subir de version.
 #   1.5.0 (2026-12-14): nueva orden "encender" (Wake-on-LAN): esta PC manda el paquete
 #   magico a su red para encender otras PCs apagadas; las MAC vienen en la orden.
-$AgenteVersion = "1.5.0"
+#   1.6.0 (2026-12-17): el heartbeat informa si esta PC esta lista para Wake-on-LAN
+#   desde Windows (wol, wol_inicio_rapido, wol_detalle); se recalcula cada 6 horas.
+$AgenteVersion = "1.6.0"
 
 function Escribir-Log {
     param([string]$Mensaje)
@@ -689,6 +691,87 @@ try {
     Escribir-Log "AVISO: no se pudo leer la hora de arranque de Windows: $($_.Exception.Message)"
 }
 
+# --- Wake-on-LAN (agente v1.6.0): informa si ESTA PC esta lista, desde Windows, para
+# encenderse por red. Lee la tarjeta de red de la IP local (WMI, PowerShell 2.0): si tiene
+# marcado "Permitir que este dispositivo reactive el equipo" (MSPower_DeviceWakeEnable),
+# si es Wi-Fi, y si el Inicio rapido de Windows esta activo (puede impedir el encendido
+# desde apagado). La opcion "S5 Wake on LAN" de la BIOS NO se puede leer desde Windows.
+# Valores de wol: listo | falta | wifi | sin_soporte | desconocido
+function Obtener-EstadoWolDeIp {
+    param([string]$IpLocal)
+    $res = @{ wol = "desconocido"; inicio_rapido = "n/a"; detalle = "" }
+    try {
+        $cfgNic = $null
+        foreach ($c in @(Get-WmiObject Win32_NetworkAdapterConfiguration -Filter "IPEnabled = TRUE")) {
+            if ($c.IPAddress -and ($c.IPAddress -contains $IpLocal)) { $cfgNic = $c; break }
+        }
+        if (-not $cfgNic) { return $res }
+        $nic = Get-WmiObject Win32_NetworkAdapter -Filter ("Index = " + $cfgNic.Index)
+        $nombreNic = [string]$nic.Name
+        $pnp = ([string]$nic.PNPDeviceID).ToUpper()
+        $res["detalle"] = $nombreNic
+
+        $hb = $null
+        try { $hb = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" -ErrorAction Stop).HiberbootEnabled } catch {}
+        if ($hb -eq 1) { $res["inicio_rapido"] = "si" } elseif ($hb -eq 0) { $res["inicio_rapido"] = "no" }
+
+        if ($nombreNic -match "Wireless|Wi-Fi|WiFi|WLAN|802\.11") { $res["wol"] = "wifi"; return $res }
+
+        $habilitado = $null
+        try {
+            foreach ($w in @(Get-WmiObject -Namespace "root\wmi" -Class MSPower_DeviceWakeEnable -ErrorAction Stop)) {
+                if (([string]$w.InstanceName).ToUpper().StartsWith($pnp)) { $habilitado = [bool]$w.Enable }
+            }
+        } catch {}
+        $soloMagico = $null
+        try {
+            foreach ($w in @(Get-WmiObject -Namespace "root\wmi" -Class MSNdis_DeviceWakeOnMagicPacketOnly -ErrorAction Stop)) {
+                if (([string]$w.InstanceName).ToUpper().StartsWith($pnp)) { $soloMagico = [bool]$w.EnableWakeOnMagicPacketOnly }
+            }
+        } catch {}
+
+        if ($habilitado -eq $null) { $res["wol"] = "sin_soporte" }
+        elseif ($habilitado) { $res["wol"] = "listo" }
+        else { $res["wol"] = "falta" }
+        $txtMagico = "?"
+        if ($soloMagico -eq $true) { $txtMagico = "si" } elseif ($soloMagico -eq $false) { $txtMagico = "no" }
+        $res["detalle"] = $nombreNic + " | solo paquete magico: " + $txtMagico
+    } catch {
+        Escribir-Log "AVISO: no se pudo leer el estado de Wake-on-LAN: $($_.Exception.Message)"
+    }
+    return $res
+}
+
+# Se recalcula como maximo cada 6 horas (o al cambiar de version) y se guarda en
+# agente_wol.txt para no consultar WMI en cada corrida del minuto.
+function Obtener-EstadoWol {
+    $rutaWol = Join-Path $CarpetaScript "agente_wol.txt"
+    try {
+        if (Test-Path $rutaWol) {
+            $partes = (Get-Content $rutaWol -ErrorAction Stop | Select-Object -First 1).Split("|")
+            if ($partes.Count -ge 5 -and $partes[1] -eq $AgenteVersion) {
+                $hace = (Get-Date).ToUniversalTime() - [DateTime]::ParseExact($partes[0], "yyyy-MM-ddTHH:mm:ssZ", [System.Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
+                if ($hace.TotalHours -lt 6) {
+                    return @{ wol = $partes[2]; inicio_rapido = $partes[3]; detalle = $partes[4] }
+                }
+            }
+        }
+    } catch {}
+    $res = @{ wol = "desconocido"; inicio_rapido = "n/a"; detalle = "" }
+    foreach ($ipLoc in $ipsLocales) {
+        $res = Obtener-EstadoWolDeIp -IpLocal $ipLoc
+        if ($res["wol"] -ne "desconocido") { break }
+    }
+    try {
+        $linea = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") + "|" + $AgenteVersion + "|" + $res["wol"] + "|" + $res["inicio_rapido"] + "|" + ($res["detalle"] -replace '\|', '/')
+        Set-Content -Path $rutaWol -Value $linea -ErrorAction Stop
+    } catch {}
+    Escribir-Log ("Wake-on-LAN de Windows: " + $res["wol"] + " (inicio rapido: " + $res["inicio_rapido"] + ") " + $res["detalle"])
+    return $res
+}
+
+$estadoWol = Obtener-EstadoWol
+
 foreach ($ip in $ipsLocales) {
     $claveIp = $ip -replace '\.', '_'
     $urlEstado = "$databaseURL/agentes_estado/$claveIp.json?auth=$idToken"
@@ -700,6 +783,9 @@ foreach ($ip in $ipsLocales) {
         agente_version = $AgenteVersion
     }
     if ($arranqueEn) { $estadoAgente["arranque_en"] = $arranqueEn }
+    $estadoAgente["wol"] = $estadoWol["wol"]
+    $estadoAgente["wol_inicio_rapido"] = $estadoWol["inicio_rapido"]
+    $estadoAgente["wol_detalle"] = $estadoWol["detalle"]
     $cuerpoEstado = ($estadoAgente | ConvertTo-Json2)
     try {
         # PATCH (no PUT): conserva agentes_estado/{ip}/ultima_orden.

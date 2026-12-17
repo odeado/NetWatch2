@@ -269,6 +269,10 @@ def armar_vista_admin_equipos(request):
         info = agentes_estado.get(e.get("ip"))
         e["agente_visto_en"] = info.get("visto_en") if info else None
         e["agente_version"] = (info.get("agente_version") or "") if info else ""
+        # Wake-on-LAN visto desde Windows (agente >= 1.6.0); vacio si el agente es mas viejo.
+        e["agente_wol"] = (info.get("wol") or "") if info else ""
+        e["agente_wol_inicio"] = (info.get("wol_inicio_rapido") or "") if info else ""
+        e["agente_wol_detalle"] = (info.get("wol_detalle") or "") if info else ""
     equipos.sort(key=_ip_orden_key)
     con_agente = [e for e in equipos if e.get("agente_visto_en")]
     agentes_resumen = {

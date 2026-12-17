@@ -65,6 +65,9 @@ def admin_equipos_estado_vivo():
             "origen": e["origen"],
             "agente_visto_en": info.get("visto_en") if info else None,
             "agente_version": (info.get("agente_version") or "") if info else "",
+            "agente_wol": (info.get("wol") or "") if info else "",
+            "agente_wol_inicio": (info.get("wol_inicio_rapido") or "") if info else "",
+            "agente_wol_detalle": (info.get("wol_detalle") or "") if info else "",
         }
     return jsonify(resultado)
 

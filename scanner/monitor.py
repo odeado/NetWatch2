@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "webapp"))
 
 import scanner  # noqa: E402  (scanner.py del mismo folder)
 import db       # noqa: E402  (db.py de ../webapp)
+import alertas  # noqa: E402  (de ../webapp: avisos al celular / correo)
 import firebase_sync  # noqa: E402  (de ../webapp, para leer sitios remotos sin VPN)
 
 # Subredes donde el PC central esta FISICAMENTE (misma LAN que el servidor,
@@ -252,6 +253,7 @@ def main():
         for fase, accion in (
             ('escaneo local', lambda: run_once(subnets, config, max_workers)),
             ('sitios remotos', lambda: _sincronizar_sitios_remotos(config, max_workers)),
+            ('alertas', lambda: alertas.revisar(config, log=log)),
         ):
             try:
                 accion()

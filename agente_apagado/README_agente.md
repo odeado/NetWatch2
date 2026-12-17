@@ -247,3 +247,11 @@ broadcast de su subred) con las MAC de las PCs apagadas. Una PC apagada no puede
 vecina de la misma subred. NetWatch elige solo el repetidor (otra PC de la misma subred /24 con el agente 1.5.0 y aviso
 reciente). Requisitos en la PC a encender: Wake on LAN activado en la BIOS, "Permitir que este dispositivo reactive el
 equipo" + "Solo permitir un paquete magico" en la tarjeta de red, y conexion por cable.
+
+## Version 1.6.0 - estado de Wake-on-LAN de cada PC
+
+El agente informa, en cada aviso, si Windows deja encender la PC por red: si la tarjeta de red tiene marcado
+"Permitir que este dispositivo reactive el equipo" (`listo` / `falta`), si es Wi-Fi o no tiene soporte, y si el
+Inicio rapido esta activo. El panel lo muestra bajo la columna Agente y en los filtros "Wake-on-LAN". Se recalcula
+cada 6 horas (archivo `agente_wol.txt`). La opcion "S5 Wake on LAN" de la BIOS NO se puede leer desde Windows:
+se revisa a mano en cada equipo.

@@ -284,6 +284,11 @@
   <button type="button" class="categoria-tab" data-agente="nuevo" onclick="netwatchFiltrarAgente(this)" title="Agente v{{ agente_version_actual }}: reporta inventario">Agente nuevo</button>
   <button type="button" class="categoria-tab" data-agente="antiguo" onclick="netwatchFiltrarAgente(this)" title="Tiene agente pero de una version anterior: falta actualizarlo">Agente antiguo</button>
   <button type="button" class="categoria-tab" data-agente="sin" onclick="netwatchFiltrarAgente(this)">Sin agente</button>
+  <span class="muted small" style="align-self:center; margin-left:10px">Wake-on-LAN:</span>
+  <button type="button" class="categoria-tab" data-agente="wol_listo" onclick="netwatchFiltrarAgente(this)" title="Windows ya permite encenderla por red (falta confirmar la BIOS)">WoL listo</button>
+  <button type="button" class="categoria-tab" data-agente="wol_falta" onclick="netwatchFiltrarAgente(this)" title="La tarjeta de red no tiene activado 'Permitir que este dispositivo reactive el equipo'">WoL falta</button>
+  <button type="button" class="categoria-tab" data-agente="wol_otro" onclick="netwatchFiltrarAgente(this)" title="Wi-Fi o tarjeta sin soporte: no sirve para encender por red">Wi-Fi / sin soporte</button>
+  <button type="button" class="categoria-tab" data-agente="wol_sin" onclick="netwatchFiltrarAgente(this)" title="Tiene agente pero todavia no reporta Wake-on-LAN (agente anterior a 1.6.0)">WoL sin dato</button>
 </div>
 
 <div class="import-resumen" id="barra-seleccion" style="display:none; align-items:center; justify-content:space-between; gap:12px;">
@@ -406,7 +411,7 @@
         {% if e.sin_datos %}<span class="tag">Sin información reciente</span>{% else %}<span class="tag {{ 'tag-confirmado' if e.en_linea else 'tag-descartado' }}"><span class="dot {{ 'dot-on' if e.en_linea else 'dot-off' }}"></span> {{ 'Online' if e.en_linea else 'Offline' }}</span>{% endif %}
         {% endif %}
       </td>
-      <td class="agente-cell" data-visto="{{ e.agente_visto_en or '' }}" data-version="{{ e.agente_version or '' }}" title="Agente de apagado/reinicio remoto (ver Editar equipo &gt; Apagar/Reiniciar)"><span class="muted">-</span></td>
+      <td class="agente-cell" data-visto="{{ e.agente_visto_en or '' }}" data-version="{{ e.agente_version or '' }}" data-wol="{{ e.agente_wol or '' }}" data-wol-inicio="{{ e.agente_wol_inicio or '' }}" data-wol-detalle="{{ e.agente_wol_detalle or '' }}" title="Agente de apagado/reinicio remoto (ver Editar equipo &gt; Apagar/Reiniciar)"><span class="muted">-</span></td>
       <td class="actions">
         <button type="button" class="btn btn-confirm" onclick="netwatchToggleAcordeon('equipo-{{ e.id }}')">Editar</button>
         <a href="{{ url_for('ficha', equipo_id=e.id, origen='inventario') }}" class="btn btn-ghost" target="_blank" rel="noopener" title="Ver tickets, historial RDP y disponibilidad de este equipo (se abre en una pestana nueva)">Ficha completa</a>
@@ -566,7 +571,7 @@
   const NETWATCH_URL_ADMIN_EQUIPOS = "{{ url_for('admin.admin_equipos') }}";
   const NETWATCH_URL_ESTADO_VIVO = "{{ url_for('admin.admin_equipos_estado_vivo') }}";
 </script>
-<script src="{{ url_for('static', filename='js/pages/admin_equipos.js', v='20261216') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/admin_equipos.js', v='20261217') }}"></script>
 
 </body>
 </html>

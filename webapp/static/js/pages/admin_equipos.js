@@ -161,6 +161,18 @@ function netwatchVersionActual() {
   return t ? (t.dataset.agenteActual || '') : '';
 }
 
+// Wake-on-LAN visto desde Windows (agente >= 1.6.0). La BIOS no se puede leer desde Windows.
+function netwatchEtiquetaWol(td) {
+  const wol = td.dataset.wol || '';
+  if (!wol) return '';
+  const detalle = (td.dataset.wolDetalle || '').replace(/"/g, '&quot;');
+  const rapido = td.dataset.wolInicio === 'si';
+  const estilos = { listo: ['#4adea3', 'WoL listo'], falta: ['#f5c15c', 'WoL falta'], wifi: ['#f48891', 'Wi-Fi'], sin_soporte: ['#f48891', 'WoL sin soporte'], desconocido: ['#94a3b8', 'WoL ?'] };
+  const e = estilos[wol] || estilos.desconocido;
+  const aviso = (wol === 'listo' && rapido) ? ' <span title="Inicio rapido de Windows activo: en algunos equipos impide encender desde apagado" style="color:#f5c15c">&middot; inicio rapido</span>' : '';
+  return '<br><span class="small" style="color:' + e[0] + '" title="' + detalle + '">' + e[1] + '</span>' + aviso;
+}
+
 function netwatchPintarAgentes() {
   document.querySelectorAll('.agente-cell').forEach(function (td) {
     const visto = td.dataset.visto;
@@ -183,7 +195,7 @@ function netwatchPintarAgentes() {
       ? '<br><span class="muted small">v' + version + '</span>'
       : '<br><span class="small" style="color:#f59e0b" title="Agente anterior: no reporta inventario. Actualizar netwatch_agente.ps1">' + (version ? 'v' + version : 'version antigua') + ' &middot; actualizar</span>';
     td.innerHTML = '<span class="tag ' + (reciente ? 'tag-confirmado' : 'tag-pendiente') + '" title="Ultimo aviso: ' + visto + '">'
-      + '<span class="dot ' + (reciente ? 'dot-on' : 'dot-off') + '"></span> Si' + (relativo ? ' (' + relativo + ')' : '') + '</span>' + etiquetaVersion;
+      + '<span class="dot ' + (reciente ? 'dot-on' : 'dot-off') + '"></span> Si' + (relativo ? ' (' + relativo + ')' : '') + '</span>' + etiquetaVersion + netwatchEtiquetaWol(td);
   });
 }
 netwatchPintarAgentes();
@@ -347,6 +359,13 @@ function netwatchAplicarFiltrosEquipos() {
         const celda = tr.querySelector('.agente-cell');
         const nuevo = est !== 'sin' && celda && netwatchVersionAlDia(celda.dataset.version, netwatchVersionActual());
         coincideAgente = netwatchAgenteActivo === 'nuevo' ? nuevo : (est !== 'sin' && !nuevo);
+      } else if (netwatchAgenteActivo.indexOf('wol_') === 0) {
+        const wol = (tr.querySelector('.agente-cell') || { dataset: {} }).dataset.wol || '';
+        if (est === 'sin') coincideAgente = false;
+        else if (netwatchAgenteActivo === 'wol_listo') coincideAgente = wol === 'listo';
+        else if (netwatchAgenteActivo === 'wol_falta') coincideAgente = wol === 'falta';
+        else if (netwatchAgenteActivo === 'wol_otro') coincideAgente = wol === 'wifi' || wol === 'sin_soporte';
+        else coincideAgente = wol === '' || wol === 'desconocido';
       } else coincideAgente = est === netwatchAgenteActivo;
     }
     const visible = coincideTexto && coincideCategoria && noEsDescartado && coincideAgente;
@@ -454,7 +473,7 @@ function netwatchActualizarEstadoVivo() {
         }
 
         const celdaAgente = fila.querySelector('.agente-cell');
-        if (celdaAgente) { celdaAgente.dataset.visto = info.agente_visto_en || ''; celdaAgente.dataset.version = info.agente_version || ''; }
+        if (celdaAgente) { celdaAgente.dataset.visto = info.agente_visto_en || ''; celdaAgente.dataset.version = info.agente_version || ''; celdaAgente.dataset.wol = info.agente_wol || ''; celdaAgente.dataset.wolInicio = info.agente_wol_inicio || ''; celdaAgente.dataset.wolDetalle = info.agente_wol_detalle || ''; }
       });
       netwatchPintarAgentes();
     })
